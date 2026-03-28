@@ -1,0 +1,56 @@
+stata_cmd,r_function,r_package,notes,complexity,phase
+use,haven::read_dta,haven,Data loading,easy,1
+gen,dplyr::mutate,dplyr,Variable creation,easy,1
+generate,dplyr::mutate,dplyr,Variable creation (full name),easy,1
+replace,dplyr::mutate+ifelse,dplyr,Conditional replace,easy,1
+drop,dplyr::filter/select,dplyr,Drop obs or vars,easy,1
+keep,dplyr::filter/select,dplyr,Keep obs or vars,easy,1
+rename,dplyr::rename,dplyr,Rename variables,easy,1
+sort,dplyr::arrange,dplyr,Sort data,easy,1
+gsort,dplyr::arrange+desc,dplyr,Sort with descending,easy,1
+regress,fixest::feols,fixest,OLS regression,easy,1
+reg,fixest::feols,fixest,OLS regression (abbrev),easy,1
+summarize,summary,base,Summary statistics,easy,1
+sum,summary,base,Summary statistics (abbrev),easy,1
+tabulate,janitor::tabyl,janitor,Frequency tables,easy,1
+tab,janitor::tabyl,janitor,Frequency tables (abbrev),easy,1
+egen,dplyr::group_by+mutate,dplyr,Grouped transforms,medium,2
+merge,dplyr::left_join,dplyr,Dataset merge,medium,2
+collapse,dplyr::group_by+summarise,dplyr,Collapse to group level,medium,2
+reshape,tidyr::pivot_wider/longer,tidyr,Reshape data,medium,2
+recode,dplyr::case_when,dplyr,Value recoding,medium,2
+destring,as.numeric,base,String to numeric,easy,2
+tostring,as.character,base,Numeric to string,easy,2
+encode,factor,base,String to numeric with labels,easy,2
+decode,as.character,base,Numeric to string with labels,easy,2
+logit,glm(binomial),stats,Logistic regression,medium,2
+probit,glm(binomial),stats,Probit regression,medium,2
+reghdfe,fixest::feols,fixest,Multi-way fixed effects,medium,2
+xtreg,fixest::feols/plm::plm,fixest/plm,Panel data regression,medium,2
+eststo,models list append,base,Store estimation results,easy,3
+esttab,modelsummary::modelsummary,modelsummary,Publication tables,medium,3
+outreg2,modelsummary::modelsummary,modelsummary,Publication tables (legacy),medium,3
+margins,marginaleffects::avg_slopes,marginaleffects,Marginal effects,medium,3
+predict,predict,stats,Predicted values,easy,3
+test,car::linearHypothesis,car,Hypothesis testing,medium,3
+lincom,car::linearHypothesis,car,Linear combination test,medium,3
+histogram,ggplot2::geom_histogram,ggplot2,Histogram,easy,3
+kdensity,ggplot2::geom_density,ggplot2,Kernel density plot,easy,3
+graph twoway scatter,ggplot2::geom_point,ggplot2,Scatter plot,easy,3
+coefplot,modelsummary::modelplot,modelsummary,Coefficient plot,easy,3
+ivregress,fixest::feols,fixest,IV regression,hard,4
+ivreg2,fixest::feols,fixest,IV with diagnostics,hard,4
+areg,fixest::feols,fixest,Absorbed regression,medium,4
+tobit,AER::tobit,AER,Tobit model,medium,4
+poisson,glm(poisson)/fixest::fepois,stats/fixest,Poisson regression,medium,4
+nbreg,MASS::glm.nb,MASS,Negative binomial,medium,4
+ologit,MASS::polr,MASS,Ordered logit,medium,4
+oprobit,MASS::polr,MASS,Ordered probit,medium,4
+mlogit,nnet::multinom,nnet,Multinomial logit,medium,4
+correlate,cor,stats,Correlation matrix,easy,1
+pwcorr,Hmisc::rcorr,Hmisc,Pairwise correlations with significance,easy,1
+ttest,t.test,stats,T-test,easy,1
+tabstat,dplyr::summarise+across,dplyr,Grouped summary statistics,medium,2
+rdrobust,rdrobust::rdrobust,rdrobust,Regression discontinuity,hard,future
+synth,Synth::synth,Synth,Synthetic control,hard,future
+diff,did::att_gt,did,Difference-in-differences,hard,future

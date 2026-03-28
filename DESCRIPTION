@@ -1,0 +1,46 @@
+Package: stata2rmarkdown
+Title: Convert Stata .do Files to Reproducible R Markdown Reports
+Version: 0.1.0
+Authors@R: c(
+    person("Gilad", "Feldman", email = "giladfel@gmail.com",
+           role = c("aut", "cre"), comment = c(ORCID = "0000-0003-2990-8997"))
+  )
+Description: Deterministic converter for Stata .do syntax files to R Markdown
+    documents targeting the fixest + modelsummary + tidyverse ecosystem.
+    Designed for academic economics and finance research replication.
+    Parses Stata commands (regress, xtreg, ivregress, logit, probit, egen,
+    merge, reshape, etc.), expands macros (local, global, foreach, forvalues),
+    and generates self-contained R Markdown reports with original Stata syntax
+    preserved as foldable comments. Validated against Stata MP 19.5 with exact
+    numerical matching across OLS, robust SE, panel FE/RE, IV/2SLS, logit, and
+    probit models.
+License: MIT + file LICENSE
+URL: https://github.com/giladfeldman/STATA2Rmarkdown
+BugReports: https://github.com/giladfeldman/STATA2Rmarkdown/issues
+Encoding: UTF-8
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.3
+Depends:
+    R (>= 4.1.0)
+Imports:
+    haven (>= 2.5.0),
+    dplyr (>= 1.1.0),
+    glue (>= 1.6.0),
+    stringr (>= 1.5.0),
+    rmarkdown (>= 2.20)
+Suggests:
+    fixest (>= 0.11.0),
+    modelsummary (>= 1.0.0),
+    marginaleffects,
+    tidyr,
+    ggplot2,
+    janitor,
+    sandwich,
+    lmtest,
+    car,
+    AER,
+    MASS,
+    testthat (>= 3.0.0),
+    shiny
+Config/testthat/edition: 3
+LazyData: true
