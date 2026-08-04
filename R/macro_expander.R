@@ -19,6 +19,12 @@
 #' @param lines Character vector of cleaned source lines (comments removed,
 #'   continuations joined).
 #' @return Character vector with macros expanded.
+#' @examples
+#' lines <- c(
+#'   'local controls "age gender income"',
+#'   "regress y `controls'"
+#' )
+#' expand_macros(lines)
 #' @export
 expand_macros <- function(lines) {
   env <- list(locals = list(), globals = list())
@@ -48,7 +54,16 @@ expand_macros <- function(lines) {
     # --- global definition ---
     global_def <- parse_global_def(trimmed)
     if (!is.null(global_def)) {
-      env$globals[[global_def$name]] <- global_def$value
+      # Expand any macros already in the value so NESTED globals resolve, e.g.
+      #   global workingdirectory "/Users/foo/."
+      #   global data "$workingdirectory/data"
+      #   use "$data/x.dta"
+      # Without this, `$data` stored the literal "$workingdirectory/data", so
+      # `use "$data/x.dta"` produced a ref still containing `$workingdirectory`
+      # -> the data file never resolved (basename lookup saw a `$`-corrupted
+      # name) -> knit_exit, zero output. Found via numeric audit of
+      # round-3-stata Incentives_DescriptiveAnalysis / replication_do_file.
+      env$globals[[global_def$name]] <- substitute_macros(global_def$value, env)
       i <- i + 1
       next
     }
@@ -189,7 +204,16 @@ parse_foreach_header <- function(line) {
   m <- regexec('^foreach\\s+(\\w+)\\s+of\\s+(varlist|newlist|numlist)\\s+(.+?)\\s*\\{?\\s*$', line, ignore.case = TRUE)
   if (m[[1]][1] > 0) {
     parts <- regmatches(line, m)[[1]]
-    values <- trimws(strsplit(trimws(parts[4]), "\\s+")[[1]])
+    varlist_spec <- trimws(parts[4])
+    # Wildcard varlists (`*`, `var*`, `?`) can't be resolved without runtime
+    # data context — `foreach var of varlist *` substitutes `*` literally for
+    # every `\`var'` reference in the body, producing invalid R like
+    # `mutate(* = as.numeric(*))`. Return values=NULL so expand_foreach
+    # emits a TODO comment instead.
+    if (grepl("[*?]", varlist_spec)) {
+      return(list(macro_name = parts[2], values = NULL))
+    }
+    values <- trimws(strsplit(varlist_spec, "\\s+")[[1]])
     return(list(macro_name = parts[2], values = values))
   }
 

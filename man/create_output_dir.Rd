@@ -17,3 +17,9 @@ Path to the created directory.
 \description{
 Creates a timestamped subdirectory for converter output files.
 }
+\examples{
+\dontrun{
+dir <- create_output_dir("my_analysis")
+dir
+}
+}

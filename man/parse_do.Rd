@@ -18,3 +18,12 @@ A list of parsed command objects, each containing \code{command_type},
 Reads a .do file, removes comments, joins continuation lines, expands macros,
 splits into individual commands, and parses each one.
 }
+\examples{
+\dontrun{
+# Parse a Stata .do file
+parsed <- parse_do("analysis.do")
+length(parsed)
+parsed[[1]]$command_type
+parsed[[1]]$raw
+}
+}

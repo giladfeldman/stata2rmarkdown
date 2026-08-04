@@ -14,6 +14,14 @@
 #' @return A list of parsed command objects, each containing \code{command_type},
 #'   \code{body}, \code{variables}, \code{options}, \code{if_qualifier},
 #'   \code{in_qualifier}, \code{using}, and \code{prefix}.
+#' @examples
+#' \dontrun{
+#' # Parse a Stata .do file
+#' parsed <- parse_do("analysis.do")
+#' length(parsed)
+#' parsed[[1]]$command_type
+#' parsed[[1]]$raw
+#' }
 #' @export
 parse_do <- function(do_path) {
   raw <- readLines(do_path, warn = FALSE, encoding = "UTF-8")
@@ -98,8 +106,10 @@ remove_stata_comments <- function(lines) {
 
       close_pos <- regexpr("\\*/", substr(line, open_pos + 2, nchar(line)))
       if (close_pos > 0) {
-        # Block comment fully within this line
-        close_abs <- open_pos + 2 + close_pos - 1 + 1  # position after */
+        # Block comment fully within this line.
+        # close_pos is the substring index of '*' in '*/'; absolute index of
+        # the character AFTER '*/' is open_pos + 2 + close_pos + 1.
+        close_abs <- open_pos + 2 + close_pos + 1
         line <- paste0(
           substr(line, 1, open_pos - 1),
           substr(line, close_abs, nchar(line))
@@ -166,6 +176,54 @@ remove_eol_comment <- function(line) {
   }
 
   line
+}
+
+#' Find the position of the first whitespace-bounded `word` in `line` that
+#' lies outside double-quoted strings.
+#'
+#' Used by Stata-syntax parsers that need to split on a keyword (if / in /
+#' using / etc.) without being fooled by the same letters appearing inside a
+#' string literal, e.g. `if q1079 == "Associate degree in college (2-year)"`.
+#'
+#' @param line A single line of Stata-syntax (after end-of-line comment removal)
+#' @param word The keyword to search for (literal string, no regex metacharacters)
+#' @return Integer 1-based position of the match's first character, or 0 if none.
+#' @noRd
+find_unquoted_word <- function(line, word) {
+  if (is.null(line) || length(line) != 1 || is.na(line)) return(0L)
+  wn <- nchar(word)
+  n <- nchar(line)
+  if (n < wn) return(0L)
+
+  chars <- strsplit(line, "")[[1]]
+  in_dquote <- FALSE
+  i <- 1
+  while (i <= n - wn + 1) {
+    ch <- chars[i]
+    if (ch == '"') {
+      in_dquote <- !in_dquote
+      i <- i + 1
+      next
+    }
+    if (in_dquote) {
+      i <- i + 1
+      next
+    }
+    left_ok <- (i == 1) || grepl("\\s", chars[i - 1])
+    if (!left_ok) {
+      i <- i + 1
+      next
+    }
+    if (substr(line, i, i + wn - 1) != word) {
+      i <- i + 1
+      next
+    }
+    right_pos <- i + wn
+    right_ok <- (right_pos > n) || grepl("\\s", chars[right_pos])
+    if (right_ok) return(i)
+    i <- i + 1
+  }
+  0L
 }
 
 # ==============================================================================
@@ -340,17 +398,21 @@ STATA_PREFIXES <- c(
 SKIP_COMMANDS <- c(
   "set", "set more", "set seed", "set matsize", "set maxvar",
   "clear", "cls", "display", "di", "pause", "sleep", "exit",
-  "version", "about", "cd", "pwd", "mkdir", "copy", "erase", "rm",
+  "version", "about", "pwd", "mkdir", "copy", "erase", "rm",
   "type", "which", "ssc", "net", "update", "ado", "help", "search",
   "log", "cmdlog", "notes", "char", "assert", "confirm",
   "label data", "label drop", "label dir", "label list", "label",
+  "lab da", "lab drop", "lab dir", "lab li", "lab",
   "compress", "recast",
   "format", "order", "aorder", "describe", "desc", "lookfor",
   "save", "saveold", "export", "import", "insheet", "outsheet",
   "infile", "infix", "input", "file", "mata", "end",
   "timer", "query", "return", "creturn",
   "graph export", "graph save", "graph close", "graph drop",
-  "window", "snapshot", "estimates", "eststo", "est",
+  # R1a: removed "eststo" — it's now wired through convert_eststo so esttab
+  # has populated `models` list. "est"/"estimates" stay skipped since they're
+  # built-in metadata commands rather than the community-contributed eststo.
+  "window", "snapshot", "estimates", "est",
   "sysuse", "webuse",
   "tempfile", "tempvar", "tempname",
   "scalar", "matrix_function",
@@ -368,7 +430,8 @@ SKIP_COMMANDS <- c(
   "macro", "macro drop",
   "list",
   "adopath", "sysdir",
-  "cumul", "drawnorm"
+  "cumul", "drawnorm",
+  "grstyle", "grstyle init", "grstyle set"
 )
 
 # Commands that modify data and must execute before analyses
@@ -380,8 +443,11 @@ DATA_COMMANDS <- c(
   "collapse", "reshape", "xtset", "tsset",
   "svyset", "duplicates", "fillin",
   "expand", "contract", "xfill",
-  "mvencode", "mvdecode",
-  "preserve", "restore"
+  "mvencode", "mvdecode", "split",
+  "preserve", "restore",
+  # Q2b: cd is now an emitted chunk (knit_exit guard) rather than a silent
+  # skip; it must render BEFORE any analysis chunks so the guard can fire.
+  "cd"
 )
 
 # Stata command recognition patterns
@@ -405,6 +471,14 @@ COMMAND_PATTERNS <- c(
   "label list"      = "label list",
   "label dir"       = "label dir",
   "label"           = "label",
+  "lab var"          = "label variable",
+  "lab val"          = "label values",
+  "lab def"          = "label define",
+  "lab da"           = "label data",
+  "lab drop"         = "label drop",
+  "lab li"           = "label list",
+  "lab dir"          = "label dir",
+  "lab"              = "label",
   "set more"        = "set more",
   "set seed"        = "set seed",
   "set matsize"     = "set matsize",
@@ -443,6 +517,14 @@ COMMAND_PATTERNS <- c(
   "cnreg"           = "cnreg",
   "qreg"            = "qreg",
   "rreg"            = "rreg",
+  "mixed"           = "mixed",
+  "melogit"         = "melogit",
+  "meprobit"        = "meprobit",
+
+  # Graph styling (cosmetic, skipped)
+  "grstyle init"    = "grstyle",
+  "grstyle set"     = "grstyle",
+  "grstyle"         = "grstyle",
 
   # SSC packages (common in economics)
   "winsor"          = "winsor",
@@ -460,6 +542,10 @@ COMMAND_PATTERNS <- c(
   "estadd"          = "estadd",
   "csdid"           = "csdid",
   "dfuller"         = "dfuller",
+  "varsoc"          = "varsoc",
+  "pperron"         = "pperron",
+  "var"             = "var",
+  "irf"             = "irf",
   "regsave"         = "regsave",
   "carryforward"    = "carryforward",
   "mmoulton"        = "mmoulton",
@@ -551,6 +637,11 @@ COMMAND_PATTERNS <- c(
   "expand"          = "expand",
   "contract"        = "contract",
   "clonevar"        = "clonevar",
+  # `split strvar, parse(P)` splits a string variable into strvar1..strvarN on
+  # delimiter P. The `^split(\s|$|,)` anchor in identify_command() prevents it
+  # from shadowing longer words (e.g. a hypothetical `splitsample`); it is only
+  # matched as a standalone command keyword.
+  "split"           = "split",
   "xtile"           = "xtile",
   "pctile"          = "pctile",
   "count"           = "count_cmd",
@@ -637,6 +728,15 @@ COMMAND_PATTERNS <- c(
 #' @return A list with \code{command_type}, \code{raw}, \code{body},
 #'   \code{variables}, \code{options}, \code{if_qualifier},
 #'   \code{in_qualifier}, \code{using}, and \code{prefix}.
+#' @examples
+#' cmd <- parse_single_stata_command("regress y x1 x2, robust")
+#' cmd$command_type
+#' cmd$variables
+#' cmd$options
+#'
+#' cmd2 <- parse_single_stata_command("gen newvar = oldvar + 1 if group == 1")
+#' cmd2$command_type
+#' cmd2$if_qualifier
 #' @export
 parse_single_stata_command <- function(cmd_text) {
   if (is.null(cmd_text) || nchar(trimws(cmd_text)) == 0) return(NULL)
@@ -842,37 +942,68 @@ extract_qualifiers <- function(body) {
   in_qual <- NULL
   using <- NULL
 
+  # All three qualifier extractors below MUST be quote-aware. A Stata string
+  # literal can contain the letters i/n/u/s/g (e.g. "Associate degree in
+  # college (2-year)") that would otherwise match the qualifier keyword and
+  # cause the body to be sliced inside the string, producing unclosed-string
+  # parse errors downstream. find_unquoted_word() handles this.
+
   # Extract 'using "filename"' or 'using filename'
-  using_match <- regexec('\\busing\\s+"([^"]+)"', body)
-  if (using_match[[1]][1] > 0) {
-    using <- regmatches(body, using_match)[[1]][2]
-    body <- trimws(sub('\\s*using\\s+"[^"]+"', '', body))
-  } else {
-    using_match <- regexec('\\busing\\s+(\\S+)', body)
-    if (using_match[[1]][1] > 0) {
-      using <- regmatches(body, using_match)[[1]][2]
-      body <- trimws(sub('\\s*using\\s+\\S+', '', body))
+  using_pos <- find_unquoted_word(body, "using")
+  if (using_pos > 0) {
+    after <- substr(body, using_pos + 5L, nchar(body))
+    qm <- regexec('^\\s*"([^"]+)"', after, perl = TRUE)
+    if (qm[[1]][1] > 0) {
+      using <- regmatches(after, qm)[[1]][2]
+      consumed <- attr(qm[[1]], "match.length")[1]
+    } else {
+      um <- regexec('^\\s*(\\S+)', after, perl = TRUE)
+      if (um[[1]][1] > 0) {
+        using <- regmatches(after, um)[[1]][2]
+        consumed <- attr(um[[1]], "match.length")[1]
+      } else {
+        consumed <- 0L
+      }
+    }
+    body <- trimws(paste0(
+      substr(body, 1, using_pos - 1L),
+      substr(body, using_pos + 5L + consumed, nchar(body))
+    ))
+  }
+
+  # Extract 'in range' (e.g., in 1/100) — the range pattern's required `/`
+  # is what disambiguates a real `in` qualifier from a variable name token.
+  in_pos <- find_unquoted_word(body, "in")
+  if (in_pos > 0) {
+    after <- substr(body, in_pos + 2L, nchar(body))
+    rm <- regexec('^\\s*(\\S+/\\S+)', after, perl = TRUE)
+    if (rm[[1]][1] > 0) {
+      in_qual <- regmatches(after, rm)[[1]][2]
+      consumed <- attr(rm[[1]], "match.length")[1]
+      body <- trimws(paste0(
+        substr(body, 1, in_pos - 1L),
+        substr(body, in_pos + 2L + consumed, nchar(body))
+      ))
     }
   }
 
-  # Extract 'in range' (e.g., in 1/100)
-  in_match <- regexec('\\bin\\s+(\\S+/\\S+)', body)
-  if (in_match[[1]][1] > 0) {
-    in_qual <- regmatches(body, in_match)[[1]][2]
-    body <- trimws(sub('\\s*in\\s+\\S+/\\S+', '', body))
+  # Extract weight spec — Stata accepts both the short form (aw/pw/fw/iw)
+  # and the full form (aweight/pweight/fweight/iweight). Leaving any of these
+  # in the body lets `[pweight + = + weight]` leak into formula context and
+  # break R parsing (the bracket cluster gets treated as additional varlist
+  # tokens by the regression converter). Capture both before extract_variables.
+  weight_pattern <- '\\s*\\[(aweight|pweight|fweight|iweight|aw|pw|fw|iw)\\s*=\\s*[^]]+\\]'
+  if (grepl(weight_pattern, body, ignore.case = TRUE, perl = TRUE)) {
+    body <- trimws(sub(weight_pattern, '', body, ignore.case = TRUE, perl = TRUE))
   }
 
-  # Extract 'if condition' — must be careful not to match 'if' in variable names
-  # Look for ' if ' followed by a condition (not at start for if-blocks)
-  if_match <- regexec('\\bif\\s+(.+?)(?:\\s+in\\s+|\\s+using\\s+|$)', body, perl = TRUE)
-  if (if_match[[1]][1] > 0) {
-    # Make sure 'if' is not the command itself
-    before_if <- substr(body, 1, if_match[[1]][1] - 1)
-    if (nchar(trimws(before_if)) > 0) {
-      # 'if' appears after some command content — it's a qualifier
-      if_qual <- regmatches(body, if_match)[[1]][2]
-      body <- trimws(substr(body, 1, if_match[[1]][1] - 1))
-    }
+  # Extract 'if condition' — quote-aware; if_qual extends from the `if`
+  # keyword to end-of-body. `using` and `in` clauses have already been
+  # stripped above, so EOL is the only correct terminator.
+  if_pos <- find_unquoted_word(body, "if")
+  if (if_pos > 0 && nchar(trimws(substr(body, 1, if_pos - 1L))) > 0) {
+    if_qual <- trimws(substr(body, if_pos + 2L, nchar(body)))
+    body <- trimws(substr(body, 1, if_pos - 1L))
   }
 
   list(body = body, if_qualifier = if_qual, in_qualifier = in_qual, using = using)
@@ -892,14 +1023,18 @@ parse_stata_options <- function(opts_str) {
   opts_str <- trimws(opts_str)
   result <- list()
 
-  # Match option(arg) or standalone option
-  # Pattern: word followed optionally by (content)
-  pattern <- '(\\w+)(?:\\(([^)]*)\\))?'
+  # Match option(arg) or standalone option. Stata tolerates whitespace between
+  # the option keyword and its parenthesized argument (e.g. `gen (c_)` is the
+  # same as `gen(c_)`), so allow `\s*` before the `(`. Without this, `tab country,
+  # gen (c_)` parsed `gen`=TRUE with an orphaned `c_` token, so the dummy stub
+  # name was lost (round-3 CSI §3.3 `c_2-c_4`). The `\s*\(` only attaches when a
+  # `(` actually follows, so a bare option before an unrelated word is unaffected.
+  pattern <- '(\\w+)(?:\\s*\\(([^)]*)\\))?'
   matches <- gregexpr(pattern, opts_str, perl = TRUE)
   tokens <- regmatches(opts_str, matches)[[1]]
 
   for (token in tokens) {
-    m <- regexec('(\\w+)(?:\\(([^)]*)\\))?', token, perl = TRUE)
+    m <- regexec('(\\w+)(?:\\s*\\(([^)]*)\\))?', token, perl = TRUE)
     parts <- regmatches(token, m)[[1]]
     opt_name <- tolower(parts[2])
     opt_val <- if (length(parts) >= 3 && nchar(parts[3]) > 0) parts[3] else TRUE
@@ -935,6 +1070,9 @@ extract_variables <- function(cmd_type, body, options = list()) {
     "poisson"    = extract_regression_vars(body_no_cmd),
     "nbreg"      = extract_regression_vars(body_no_cmd),
     "logistic"   = extract_regression_vars(body_no_cmd),
+    "mixed"      = extract_mixed_vars(body_no_cmd),
+    "melogit"    = extract_mixed_vars(body_no_cmd),
+    "meprobit"   = extract_mixed_vars(body_no_cmd),
     "gen"        = extract_gen_vars(body_no_cmd),
     "replace"    = extract_gen_vars(body_no_cmd),
     "egen"       = extract_egen_vars(body_no_cmd),
@@ -959,6 +1097,7 @@ extract_variables <- function(cmd_type, body, options = list()) {
     "use"        = extract_use_vars(body_no_cmd),
     "destring"   = extract_simple_varlist(body_no_cmd),
     "tostring"   = extract_simple_varlist(body_no_cmd),
+    "split"      = extract_simple_varlist(body_no_cmd),
     "encode"     = extract_simple_varlist(body_no_cmd),
     "decode"     = extract_simple_varlist(body_no_cmd),
     "xtset"      = extract_simple_varlist(body_no_cmd),
@@ -986,6 +1125,13 @@ remove_command_keyword <- function(body, cmd_type) {
     "correlate"   = c("correlate", "corr"),
     "histogram"   = c("histogram", "hist"),
     "graph twoway" = c("graph twoway", "twoway"),
+    "label variable" = c("label variable", "lab var"),
+    "label values"   = c("label values", "lab val"),
+    "label define"   = c("label define", "lab def"),
+    "label"          = c("label", "lab"),
+    "mixed"          = c("mixed"),
+    "melogit"        = c("melogit"),
+    "meprobit"       = c("meprobit"),
     cmd_type
   )
 
@@ -1011,6 +1157,18 @@ remove_command_keyword <- function(body, cmd_type) {
 extract_simple_varlist <- function(body) {
   vars <- parse_varlist(body)
   list(all = vars)
+}
+
+extract_mixed_vars <- function(body) {
+  # mixed depvar indvars || group: [re_vars], options
+  # Extract the fixed-effects part (before ||)
+  fixed_part <- sub("\\|\\|.*$", "", body)
+  vars <- parse_varlist(fixed_part)
+  if (length(vars) == 0) return(list(dependent = NULL, independent = character()))
+  list(
+    dependent = vars[1],
+    independent = vars[-1]
+  )
 }
 
 extract_regression_vars <- function(body) {

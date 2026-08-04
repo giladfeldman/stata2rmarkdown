@@ -1,0 +1,125 @@
+---
+title: "Converting Stata .do Files to R Markdown"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Converting Stata .do Files to R Markdown}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>"
+)
+```
+
+## Overview
+
+The `stata2rmarkdown` package converts Stata `.do` files into self-contained
+R Markdown reports. The generated reports use the **fixest** +
+**modelsummary** + **tidyverse** ecosystem for estimation and reporting.
+
+## The Conversion Pipeline
+
+Conversion follows three steps:
+
+1. **Parse** the `.do` file into structured command objects.
+2. **Convert** each Stata command to equivalent R code.
+3. **Generate** an R Markdown document assembling the converted code.
+
+### Step 1: Parse
+
+`parse_do()` reads a `.do` file, strips comments, joins continuation lines,
+expands macros (`local`, `global`, `foreach`, `forvalues`), and splits the
+source into individual commands.
+
+```{r parse-example, eval = FALSE}
+library(stata2rmarkdown)
+
+parsed <- parse_do("analysis.do")
+length(parsed)
+parsed[[1]]$command_type
+parsed[[1]]$raw
+```
+Each element of the returned list contains fields such as `command_type`,
+`body`, `variables`, `options`, `if_qualifier`, and `using`.
+
+You can also parse a single command string directly:
+
+```{r parse-single}
+library(stata2rmarkdown)
+
+cmd <- parse_single_stata_command("regress y x1 x2, robust")
+cmd$command_type
+cmd$variables
+cmd$options
+```
+
+### Step 2: Convert
+
+`convert_all_commands()` dispatches each parsed command to the appropriate
+converter and returns R code along with metadata.
+
+```{r convert-example, eval = FALSE}
+converted <- convert_all_commands(parsed)
+converted[[1]]$r_code
+converted[[1]]$analysis_type
+```
+
+For individual commands:
+
+```{r convert-single}
+cmd <- parse_single_stata_command("regress y x1 x2, robust")
+result <- convert_stata_to_r(cmd)
+cat(result$r_code)
+```
+
+### Step 3: Generate R Markdown
+
+`generate_rmd()` assembles a complete `.Rmd` file with YAML header, setup
+chunk, data loading, transformations, and analysis sections.
+
+```{r generate-example, eval = FALSE}
+rmd <- generate_rmd(
+  dta_data      = NULL,
+  dta_path      = NULL,
+  parsed_syntax = parsed,
+  converted_code = converted,
+  output_dir    = tempdir(),
+  base_name     = "analysis"
+)
+rmd$rmd_path
+```
+
+## One-Step Conversion
+
+For convenience, `convert_do_to_rmd()` wraps the entire pipeline:
+
+```{r one-step, eval = FALSE}
+result <- convert_do_to_rmd("analysis.do", dta_path = "data.dta")
+result$rmd_path
+result$coverage
+```
+
+## Expression Conversion
+
+The expression converter translates Stata syntax to R:
+
+```{r expr-examples}
+convert_stata_expr("ln(income)")
+convert_stata_expr("missing(age)")
+convert_stata_expr("inlist(region, 1, 2, 3)")
+```
+
+## Macro Expansion
+
+`expand_macros()` resolves Stata local/global macros and unrolls loops
+before parsing:
+```{r macro-example}
+lines <- c(
+  'local controls "age gender income"',
+  "regress y `controls'"
+)
+expand_macros(lines)
+```

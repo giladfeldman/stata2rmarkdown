@@ -17,3 +17,10 @@ Character vector with macros expanded.
 Processes local/global macro definitions and expands foreach/forvalues
 loops by substituting macro references with their resolved values.
 }
+\examples{
+lines <- c(
+  'local controls "age gender income"',
+  "regress y `controls'"
+)
+expand_macros(lines)
+}

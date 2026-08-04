@@ -11,7 +11,8 @@ generate_rmd(
   converted_code,
   output_dir,
   options = list(),
-  base_name = NULL
+  base_name = NULL,
+  conversion_notes = list()
 )
 }
 \arguments{
@@ -29,6 +30,9 @@ generate_rmd(
 \code{match_stata_se}).}
 
 \item{base_name}{Optional base name for output files.}
+
+\item{conversion_notes}{A list of notes (each with \code{level} and
+\code{message}) to surface in the generated document.}
 }
 \value{
 A list with \code{rmd_path} and \code{data_path}.
@@ -37,4 +41,19 @@ A list with \code{rmd_path} and \code{data_path}.
 Assembles a self-contained R Markdown document with a YAML header,
 setup chunk, data loading section, transformation blocks, analysis
 sections, and conversion notes.
+}
+\examples{
+\dontrun{
+parsed <- parse_do("analysis.do")
+converted <- convert_all_commands(parsed)
+result <- generate_rmd(
+  dta_data = NULL,
+  dta_path = NULL,
+  parsed_syntax = parsed,
+  converted_code = converted,
+  output_dir = tempdir(),
+  base_name = "analysis"
+)
+result$rmd_path
+}
 }

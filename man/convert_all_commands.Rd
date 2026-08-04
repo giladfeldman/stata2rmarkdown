@@ -19,3 +19,11 @@ A list of conversion results, each containing \code{r_code},
 Iterates over a list of parsed Stata commands and converts each one to
 equivalent R code using the fixest + modelsummary + tidyverse ecosystem.
 }
+\examples{
+\dontrun{
+parsed <- parse_do("analysis.do")
+converted <- convert_all_commands(parsed)
+converted[[1]]$r_code
+converted[[1]]$analysis_type
+}
+}

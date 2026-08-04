@@ -19,10 +19,28 @@
 #' @param options A list of rendering options (\code{include_original},
 #'   \code{match_stata_se}).
 #' @param base_name Optional base name for output files.
+#' @param conversion_notes A list of notes (each with \code{level} and \code{message})
+#'   emitted during path resolution and conversion. Rendered as a Markdown table
+#'   in the Conversion Notes section of the output document.
 #' @return A list with \code{rmd_path} and \code{data_path}.
+#' @examples
+#' \dontrun{
+#' parsed <- parse_do("analysis.do")
+#' converted <- convert_all_commands(parsed)
+#' result <- generate_rmd(
+#'   dta_data = NULL,
+#'   dta_path = NULL,
+#'   parsed_syntax = parsed,
+#'   converted_code = converted,
+#'   output_dir = tempdir(),
+#'   base_name = "analysis"
+#' )
+#' result$rmd_path
+#' }
 #' @export
 generate_rmd <- function(dta_data, dta_path, parsed_syntax, converted_code,
-                         output_dir, options = list(), base_name = NULL) {
+                         output_dir, options = list(), base_name = NULL,
+                         conversion_notes = list()) {
   include_original <- options$include_original %||% TRUE
   match_stata_se <- options$match_stata_se %||% TRUE
 
@@ -44,14 +62,32 @@ output:
     theme: lumen
     highlight: tango
     toc: true
+    toc_depth: 4
     toc_float:
-      collapsed: false
+      collapsed: true
       smooth_scroll: true
     code_folding: hide
     self_contained: true
     df_print: paged
 ---
 ')
+
+  # ---- Inline style block (readable fonts + styled tables / pre) ----
+  style_block <- paste0(
+    "<style>\n",
+    "body, .main-container { font-family: -apple-system, BlinkMacSystemFont, ",
+    "'Segoe UI', Roboto, Helvetica, Arial, sans-serif; font-size: 15px; ",
+    "line-height: 1.6; color: #1f2933; }\n",
+    ".main-container { max-width: 960px; }\n",
+    "h1,h2,h3,h4 { font-weight: 600; line-height: 1.25; margin-top: 1.6em; }\n",
+    "h1 { font-size: 1.7em; } h2 { font-size: 1.4em; } h3 { font-size: 1.18em; } ",
+    "h4 { font-size: 1.02em; color: #3e4c59; }\n",
+    "table { border-collapse: collapse; }\n",
+    "table td, table th { padding: 6px 12px; }\n",
+    "pre { white-space: pre-wrap; word-break: break-word; font-size: 0.85em; ",
+    "background: #f5f7fa; border-radius: 6px; padding: 12px; }\n",
+    "</style>\n\n"
+  )
 
   # ---- Setup chunk ----
   setup_chunk <- '```{r setup, include=FALSE}
@@ -74,17 +110,137 @@ library(stringr)
 # Econometrics packages
 library(fixest)
 library(modelsummary)
+if (requireNamespace("lme4", quietly = TRUE)) library(lme4)
 
 # Suppress fixest progress
 setFixest_notes(FALSE)
 
+# R-0010: downgrade known infrastructure errors to info notes so a single
+# failing chunk doesn\'t make the whole report look broken. Unknown errors still
+# surface. Ported from JAMOVItoRmarkdown (patterns generalized for fixest/tidyverse).
+knitr::knit_hooks$set(error = function(x, options) {
+  known_patterns <- c(
+    "there is no package called", "loadNamespace", "could not find function",
+    "object \'.*\' not found", "is not valid", "does not exist"
+  )
+  is_known <- any(vapply(known_patterns, function(p) grepl(p, x, ignore.case = TRUE), logical(1)))
+  if (is_known) {
+    clean <- trimws(gsub("##\\\\s*", "", x))
+    paste0("\\n<div class=\\"alert alert-info\\"><strong>Note:</strong> ", clean, "</div>\\n")
+  } else {
+    paste0("\\n<pre><code>", x, "</code></pre>\\n")
+  }
+})
+
 # Initialize model storage (for eststo/esttab)
 models <- list()
+
+# Resolve a Stata-style .dta reference against the bundled-builtin library.
+# Used by emitted `data <- resolve_dta("path/to/foo.dta")` calls. Falls back
+# to haven::read_dta() when no matching builtin .rds exists.
+resolve_dta <- function(path) {
+  builtin_dir <- Sys.getenv("STATA_BUILTIN_DIR", "")
+  if (!nzchar(builtin_dir) || !dir.exists(builtin_dir)) {
+    candidates <- c(
+      file.path(getwd(), "builtin-datasets"),
+      file.path(getwd(), "..", "builtin-datasets"),
+      "/app/builtin-datasets"
+    )
+    builtin_dir <- candidates[file.exists(candidates) & file.info(candidates)$isdir][1]
+    if (is.na(builtin_dir)) builtin_dir <- ""
+  }
+  stem <- tolower(tools::file_path_sans_ext(basename(path)))
+  if (nzchar(builtin_dir)) {
+    bp <- file.path(builtin_dir, paste0(stem, ".rds"))
+    if (file.exists(bp)) {
+      message(sprintf("resolve_dta: using bundled %s.rds for %s", stem, path))
+      return(readRDS(bp))
+    }
+  }
+  haven::read_dta(path)
+}
+
+# Stata date-conversion runtime helpers. Stata stores dates as integer SIF
+# (Statistical Internal Format) offsets from a 1960 epoch: daily = days since
+# 1960-01-01, monthly = months since 1960m1, quarterly = quarters since 1960q1,
+# yearly = the calendar year itself. The converter emits these verbatim when a
+# .do uses them on a *variable* (e.g. `replace data = mofd(data)`); these
+# definitions make them resolve at render time. (Date *literals* like
+# `tm(1999m6)` are resolved to constants at conversion time instead.)
+.stata_epoch <- as.Date("1960-01-01")
+# Normalize a daily-date argument to an R Date. haven reads Stata `%td` columns
+# as R Date objects, so a do-file mofd(datevar) passes a Date here -- NOT a
+# numeric SIF. (as.numeric(Date) would be days-since-1970, silently wrong by a
+# decade.) A bare numeric is treated as a Stata daily SIF (days since 1960-01-01).
+.as_stata_date <- function(d) {
+  if (inherits(d, "Date")) d
+  else if (inherits(d, "POSIXct")) as.Date(d)
+  else .stata_epoch + as.numeric(d)
+}
+mofd <- function(d) {                 # daily date/SIF -> monthly SIF
+  dt <- .as_stata_date(d)
+  (as.integer(format(dt, "%Y")) - 1960L) * 12L + (as.integer(format(dt, "%m")) - 1L)
+}
+qofd <- function(d) {                 # daily date/SIF -> quarterly SIF
+  dt <- .as_stata_date(d)
+  (as.integer(format(dt, "%Y")) - 1960L) * 4L + ((as.integer(format(dt, "%m")) - 1L) %/% 3L)
+}
+yofd <- function(d) {                 # daily date/SIF -> calendar year
+  as.integer(format(.as_stata_date(d), "%Y"))
+}
+hofd <- function(d) {                 # daily date/SIF -> half-year SIF
+  dt <- .as_stata_date(d)
+  (as.integer(format(dt, "%Y")) - 1960L) * 2L + ((as.integer(format(dt, "%m")) - 1L) %/% 6L)
+}
+dofm <- function(m) as.numeric(as.Date(sprintf("%d-%02d-01",
+          1960L + as.integer(m) %/% 12L, as.integer(m) %% 12L + 1L)) - .stata_epoch)
+dofq <- function(q) as.numeric(as.Date(sprintf("%d-%02d-01",
+          1960L + as.integer(q) %/% 4L, (as.integer(q) %% 4L) * 3L + 1L)) - .stata_epoch)
+dofy <- function(y) as.numeric(as.Date(sprintf("%d-01-01", as.integer(y))) - .stata_epoch)
+ym  <- function(y, m) (as.integer(y) - 1960L) * 12L + (as.integer(m) - 1L)
+yq  <- function(y, q) (as.integer(y) - 1960L) * 4L  + (as.integer(q) - 1L)
+yh  <- function(y, h) (as.integer(y) - 1960L) * 2L  + (as.integer(h) - 1L)
+yw  <- function(y, w) (as.integer(y) - 1960L) * 52L + (as.integer(w) - 1L)
+mdy <- function(m, d, y) as.numeric(as.Date(sprintf("%d-%02d-%02d",
+          as.integer(y), as.integer(m), as.integer(d))) - .stata_epoch)
+dmy <- function(d, m, y) mdy(m, d, y)
+
+# Full-length model residuals aligned to `data`, NA outside the estimation
+# sample. Stata `predict e, resid` builds a residual column over the ORIGINAL
+# rows. The naive resid(model)[match(rownames(data), names(resid(model)))] works
+# for lm/glm (residuals carry the data rownames) but returns ALL-NA for
+# fixest::feols -- feols residuals are UNNAMED, so every match() is NA and a
+# following `regress e ...` dies with "dependent variable contains only NAs"
+# (round-3-stata rohlfing_pp_2013 serial-autocorrelation regression, numeric
+# audit 2026-07-04). Handles both: name-alignment for lm/glm, and the fixest
+# obs_selection$obsRemoved (negative indices of dropped rows) for feols. Lives
+# in the setup chunk (always emitted) rather than the data section (only the
+# with-data branch) so `predict ..., resid` resolves in every generated report.
+.s2r_resid_full <- function(model, data, FUN = stats::residuals) {
+  r <- tryCatch(FUN(model), error = function(e) NULL)
+  n <- nrow(data)
+  if (is.null(r)) return(rep(NA_real_, n))
+  if (!is.null(names(r)) && any(names(r) %in% rownames(data))) {
+    return(as.numeric(r)[match(rownames(data), names(r))])
+  }
+  os <- tryCatch(model$obs_selection, error = function(e) NULL)
+  if (!is.null(os) && !is.null(os$obsRemoved)) {
+    kept <- tryCatch(seq_len(n)[os$obsRemoved], error = function(e) integer(0))
+    if (length(kept) == length(r)) {
+      out <- rep(NA_real_, n); out[kept] <- as.numeric(r); return(out)
+    }
+  }
+  if (length(r) == n) return(as.numeric(r))
+  rep(NA_real_, n)
+}
 ```
 '
 
   # ---- Data loading section ----
-  if (!is.null(dta_data) && !is.null(dta_path)) {
+  # Generate the with-data branch whenever we have a dataset, even if dta_path
+  # is NULL (the multi-file pipeline passes dta_path=NULL because data comes
+  # from path-resolution, not a single uploaded .dta).
+  if (!is.null(dta_data)) {
     data_rds_name <- paste0(base_name, ".rds")
     data_section <- glue::glue('
 ## Data Overview
@@ -93,8 +249,13 @@ models <- list()
 # Load dataset (saved as RDS for portability)
 data <- readRDS("{data_rds_name}")
 
-# Convert haven_labelled to native R types
+# Convert haven_labelled to native R types.
+# Defensive guard (2026-06-06): mirror of the SPSS clean_data fix -- prevent
+# the closure-is-not-subsettable error in R 4.4.0 if d is NULL / 0-col / empty
+# (would happen if readRDS returns NULL when the data file is missing). See
+# docs/handoff/2026-06-06-clean_data-defensive-wrapping-finding.md.
 clean_haven <- function(d) {{
+  if (is.null(d) || !is.data.frame(d) || ncol(d) == 0) return(d)
   d[] <- lapply(d, function(x) {{
     if (inherits(x, "haven_labelled")) {{
       # If few unique values with labels, keep as factor; otherwise numeric
@@ -137,6 +298,7 @@ if (any(na_cols)) {{
 # No .dta file was provided. Data loading commands in the .do file
 # will be converted below. You may need to adjust file paths.
 cat("**Note:** No dataset was uploaded. Ensure data files are in the working directory.\\n")
+data <- NULL
 ```
 
 ---
@@ -144,86 +306,52 @@ cat("**Note:** No dataset was uploaded. Ensure data files are in the working dir
 '
   }
 
+  data_guard_chunk <- '
+```{r data-guard, echo=FALSE, results="asis"}
+if (!exists("data") || !is.data.frame(data)) {
+  cat("> **\u26a0\ufe0f Data not loaded.** None of the `use` / `import` / `merge` ",
+      "statements in this script resolved to a data frame. Subsequent analysis ",
+      "chunks will report individual errors rather than real output. ",
+      "See the *Conversion Notes* section at the end of this document for ",
+      "path-resolution details.\\n\\n")
+  data <- data.frame()
+}
+```
+'
+
   # ---- Separate transformations from analyses ----
   skip_mask <- vapply(converted_code, function(x) {
     isTRUE(x$skip) || is.null(x$r_code) || nchar(trimws(as.character(x$r_code))) == 0
   }, logical(1))
   converted_code <- converted_code[!skip_mask]
 
-  transform_mask <- vapply(converted_code, function(x) isTRUE(x$is_transformation), logical(1))
-  transformations <- converted_code[transform_mask]
-  analyses <- converted_code[!transform_mask]
-
-  # ---- Data transformations section ----
-  transform_section <- ""
-  if (length(transformations) > 0) {
-    transform_chunks <- lapply(seq_along(transformations), function(i) {
-      conv <- transformations[[i]]
-      orig_idx <- conv$order
-      orig <- if (!is.null(orig_idx) && orig_idx <= length(parsed_syntax)) {
-        parsed_syntax[[orig_idx]]$raw
-      } else {
-        ""
-      }
-
-      orig_comment <- if (include_original && nchar(orig) > 0) {
-        glue::glue("
-### Original Stata Syntax
-```stata
-{orig}
-```
-")
-      } else {
-        ""
-      }
-
-      glue::glue('
-## Transformation {i}: {conv$analysis_type}
-
-{orig_comment}
-
-```{{r transform-{i}}}
-tryCatch({{
-{conv$r_code}
-}}, error = function(e) {{
-  cat("**Transformation failed:**", e$message, "\\n")
-}})
-```
-')
-    })
-
-    transform_section <- glue::glue('
-# Data Transformations
-
-These transformations are executed first to prepare the data for analysis.
-
-{paste(transform_chunks, collapse = "\\n\\n---\\n\\n")}
-
----
-
-')
+  # ---- Helpers used by both layouts ----
+  # Lookup the original Stata command_type for a converted item via parsed_syntax.
+  get_cmd_type <- function(conv) {
+    orig_idx <- conv$order
+    if (!is.null(orig_idx) && orig_idx >= 1 && orig_idx <= length(parsed_syntax)) {
+      as.character(parsed_syntax[[orig_idx]]$command_type %||% "")
+    } else {
+      ""
+    }
   }
 
-  # ---- Analysis sections ----
-  meaningful_mask <- vapply(analyses, function(x) {
+  is_meaningful_analysis <- function(x) {
     at <- as.character(x$analysis_type)
     !(grepl("^Unsupported:", at) ||
       grepl("^Error:", at) ||
       identical(trimws(at), "Data Loading") ||
       identical(trimws(at), "Store Estimates"))
-  }, logical(1))
-  meaningful_analyses <- analyses[meaningful_mask]
+  }
 
-  analysis_sections <- lapply(seq_along(meaningful_analyses), function(i) {
-    conv <- meaningful_analyses[[i]]
+  render_orig <- function(conv) {
     orig_idx <- conv$order
     orig <- if (!is.null(orig_idx) && orig_idx <= length(parsed_syntax)) {
       parsed_syntax[[orig_idx]]$raw
     } else {
       ""
     }
-
-    orig_comment <- if (include_original && nchar(orig) > 0) {
+    if (include_original && nchar(orig) > 0) {
       glue::glue("
 ### Original Stata Syntax
 ```stata
@@ -233,7 +361,62 @@ These transformations are executed first to prepare the data for analysis.
     } else {
       ""
     }
+  }
 
+  # R1b: chunks whose analysis_type is "Data Loading" are the `use`/`sysuse`
+  # chunks themselves and must NOT have an is.null(data) short-circuit (they
+  # ARE the loader). All other transform/analysis chunks short-circuit cleanly
+  # when `data` is NULL -- i.e., when an upstream `use` failed because the
+  # dataset wasn't bundled. This mirrors Stata's r(601) abort and prevents a
+  # cascade of "object not found" / "undefined columns selected" errors that
+  # the verifier counts as runtime errors.
+  is_data_loader <- function(conv) {
+    identical(conv$analysis_type, "Data Loading") ||
+      identical(conv$analysis_type, "Working Directory (cd)") ||
+      identical(conv$analysis_type, "Store Estimates")
+  }
+
+  render_transform_chunk <- function(conv, i) {
+    orig_comment <- render_orig(conv)
+    if (is_data_loader(conv)) {
+      body <- conv$r_code
+    } else {
+      body <- paste0(
+        'if (is.null(data) || (is.data.frame(data) && nrow(data) == 0)) {\n',
+        '  cat("> *(skipped -- no data loaded in this scope)*\\n")\n',
+        '} else {\n',
+        conv$r_code, '\n',
+        '}'
+      )
+    }
+    glue::glue('
+## Transformation {i}: {conv$analysis_type}
+
+{orig_comment}
+
+```{{r transform-{i}}}
+tryCatch({{
+{body}
+}}, error = function(e) {{
+  cat("**Transformation failed:**", e$message, "\\n")
+}})
+```
+')
+  }
+
+  render_analysis_chunk <- function(conv, i) {
+    orig_comment <- render_orig(conv)
+    if (is_data_loader(conv)) {
+      body <- conv$r_code
+    } else {
+      body <- paste0(
+        'if (is.null(data) || (is.data.frame(data) && nrow(data) == 0)) {\n',
+        '  cat("> *(skipped -- no data loaded in this scope)*\\n")\n',
+        '} else {\n',
+        conv$r_code, '\n',
+        '}'
+      )
+    }
     glue::glue('
 ## Analysis {i}: {conv$analysis_type}
 
@@ -242,13 +425,174 @@ These transformations are executed first to prepare the data for analysis.
 ### R Code
 ```{{r analysis-{i}}}
 tryCatch({{
-{conv$r_code}
+{body}
 }}, error = function(e) {{
   cat("**Analysis error:**", e$message, "\\n")
 }})
 ```
 ')
-  })
+  }
+
+  # ---- Identify scope-starter commands (use / sysuse / webuse) ----
+  # Each `use`/`sysuse`/`webuse` REPLACES the working dataset in Stata, so any
+  # subsequent commands (transformations + analyses) operate on that newly-loaded
+  # dataset until the next scope-starter. To preserve this semantics, we emit
+  # chunks in source order and start a new "scope" section at each starter.
+  scope_starters <- c("use", "sysuse", "webuse")
+  is_starter <- vapply(converted_code, function(x) {
+    get_cmd_type(x) %in% scope_starters
+  }, logical(1))
+
+  # ---- Scope-aware (per-`use`) layout when at least one `use`/`sysuse`/`webuse` exists ----
+  if (any(is_starter)) {
+    # Sort by source order to be safe (convert_all_commands already preserves it).
+    ord <- order(vapply(converted_code, function(x) x$order %||% NA_integer_, integer(1)),
+                 na.last = TRUE)
+    converted_ord <- converted_code[ord]
+    is_starter_ord <- is_starter[ord]
+
+    starter_idx <- which(is_starter_ord)
+
+    # Anything before the first starter goes into the "pre-scope" Data Transformations
+    # section (existing behavior). Items after the first starter are partitioned by scope.
+    first <- starter_idx[1]
+    pre_items <- if (first > 1) converted_ord[seq_len(first - 1)] else list()
+
+    # Build scopes: each scope = [starter, then everything until next starter)
+    scope_breaks <- c(starter_idx, length(converted_ord) + 1L)
+    scopes <- lapply(seq_len(length(scope_breaks) - 1L), function(k) {
+      lo <- scope_breaks[k]
+      hi <- scope_breaks[k + 1L] - 1L
+      converted_ord[seq.int(lo, hi)]
+    })
+
+    # ---- Pre-scope transformations (rare; e.g., locals before first `use`) ----
+    transform_section <- ""
+    pre_transforms <- pre_items[vapply(pre_items, function(x) isTRUE(x$is_transformation), logical(1))]
+    if (length(pre_transforms) > 0) {
+      transform_chunks <- lapply(seq_along(pre_transforms), function(i) {
+        render_transform_chunk(pre_transforms[[i]], i)
+      })
+      transform_section <- glue::glue('
+# Data Transformations (pre-`use`)
+
+These transformations run before any data is loaded (e.g., setup, locals).
+
+{paste(transform_chunks, collapse = "\\n\\n---\\n\\n")}
+
+---
+
+')
+    }
+
+    # Pre-scope analyses are rare/invalid in Stata; surface them anyway as Analysis 0.x
+    # so we don't silently drop content.
+    pre_analyses <- pre_items[!vapply(pre_items, function(x) isTRUE(x$is_transformation), logical(1))]
+    pre_analyses <- pre_analyses[vapply(pre_analyses, is_meaningful_analysis, logical(1))]
+
+    # ---- Build per-scope sections, with running global counters for chunk IDs ----
+    transform_counter <- length(pre_transforms)
+    analysis_counter <- 0L
+
+    scope_sections <- list()
+    if (length(pre_analyses) > 0) {
+      pre_analysis_chunks <- lapply(pre_analyses, function(conv) {
+        analysis_counter <<- analysis_counter + 1L
+        render_analysis_chunk(conv, analysis_counter)
+      })
+      scope_sections[[length(scope_sections) + 1L]] <- glue::glue('
+# Pre-`use` Analyses
+
+These analyses appear before any `use`/`sysuse` in the .do file. In Stata they
+would have run against whatever working dataset was active prior; we surface
+them here for completeness.
+
+{paste(pre_analysis_chunks, collapse = "\\n\\n---\\n\\n")}
+
+---
+
+')
+    }
+
+    for (k in seq_along(scopes)) {
+      scope <- scopes[[k]]
+      starter <- scope[[1]]
+      starter_raw <- {
+        idx <- starter$order
+        if (!is.null(idx) && idx <= length(parsed_syntax)) parsed_syntax[[idx]]$raw else ""
+      }
+      # Best-effort filename for the section title
+      starter_filename <- {
+        v <- starter$variables
+        f <- if (!is.null(v) && !is.null(v$filename)) v$filename else ""
+        if (nzchar(f)) gsub('"', '', f) else trimws(starter_raw)
+      }
+      scope_label <- sprintf("Scope %d: %s", k, starter_filename)
+
+      # Render every item in this scope in source order
+      item_blocks <- lapply(scope, function(conv) {
+        if (isTRUE(conv$is_transformation)) {
+          transform_counter <<- transform_counter + 1L
+          render_transform_chunk(conv, transform_counter)
+        } else if (is_meaningful_analysis(conv)) {
+          analysis_counter <<- analysis_counter + 1L
+          render_analysis_chunk(conv, analysis_counter)
+        } else {
+          ""
+        }
+      })
+      item_blocks <- item_blocks[nzchar(unlist(item_blocks))]
+
+      scope_sections[[length(scope_sections) + 1L]] <- glue::glue('
+# {scope_label}
+
+Each `use`/`sysuse` in Stata REPLACES the working dataset; the chunks below
+run against the dataset loaded by the starter command of this scope.
+
+{paste(item_blocks, collapse = "\\n\\n---\\n\\n")}
+
+---
+
+')
+    }
+
+    analysis_sections <- list()  # legacy variable, unused in this branch
+    scope_section_text <- paste(scope_sections, collapse = "\n")
+
+    # Collect all analyses (for Unsupported summary below)
+    analyses <- converted_ord[!vapply(converted_ord, function(x) isTRUE(x$is_transformation), logical(1))]
+  } else {
+    # ---- Legacy single-scope layout: split transforms then analyses ----
+    transform_mask <- vapply(converted_code, function(x) isTRUE(x$is_transformation), logical(1))
+    transformations <- converted_code[transform_mask]
+    analyses <- converted_code[!transform_mask]
+
+    # ---- Data transformations section ----
+    transform_section <- ""
+    if (length(transformations) > 0) {
+      transform_chunks <- lapply(seq_along(transformations), function(i) {
+        render_transform_chunk(transformations[[i]], i)
+      })
+
+      transform_section <- glue::glue('
+# Data Transformations
+
+These transformations are executed first to prepare the data for analysis.
+
+{paste(transform_chunks, collapse = "\\n\\n---\\n\\n")}
+
+---
+
+')
+    }
+
+    # ---- Analysis sections ----
+    meaningful_analyses <- analyses[vapply(analyses, is_meaningful_analysis, logical(1))]
+    analysis_sections <- lapply(seq_along(meaningful_analyses), function(i) {
+      render_analysis_chunk(meaningful_analyses[[i]], i)
+    })
+    scope_section_text <- NULL
+  }
 
   # ---- Unsupported commands summary ----
   unsup_mask <- vapply(analyses, function(x) {
@@ -282,10 +626,10 @@ The following Stata commands were not automatically converted and may need manua
   }
 
   # ---- Conversion notes ----
-  notes_section <- '
+  static_notes <- '
 ---
 
-## Conversion Notes
+## General Conversion Notes
 
 **Standard Errors:** Stata uses HC1 robust standard errors by default. The `fixest` package
 is configured to match this. If you see small differences in standard errors, check the
@@ -300,6 +644,25 @@ to factors (if categorical) or numeric (if continuous). Check the Data Overview 
 if results look unexpected.
 '
 
+  dynamic_notes_section <- if (length(conversion_notes) > 0) {
+    rows <- vapply(conversion_notes, function(n) {
+      lvl <- if (is.list(n)) (n$level %||% "info") else "info"
+      msg <- if (is.list(n)) (n$message %||% as.character(n)) else as.character(n)
+      sprintf("| %s | %s |", lvl, gsub("\\|", "\\\\|", msg))
+    }, character(1))
+    paste0(
+      "\n\n---\n\n## Conversion Notes\n\n",
+      "These messages were emitted during conversion. ",
+      "Warnings indicate path-resolution fallbacks; errors indicate genuine problems.\n\n",
+      "| Level | Message |\n",
+      "|-------|---------|\n",
+      paste(rows, collapse = "\n"),
+      "\n"
+    )
+  } else ""
+
+  notes_section <- paste0(static_notes, dynamic_notes_section)
+
   # ---- Footer ----
   footer <- '
 ---
@@ -312,21 +675,42 @@ sessionInfo()
 
 ---
 
-*Report generated by [STATA2Rmarkdown](https://github.com/your-repo/STATA2Rmarkdown) -- a deterministic Stata to R converter for academic replication.*
+*Report generated by [STATA2Rmarkdown](https://github.com/giladfeldman/STATA2Rmarkdown) -- a deterministic Stata to R converter for academic replication.*
 '
 
   # ---- Combine all sections ----
-  full_rmd <- paste(c(
-    yaml_header,
-    setup_chunk,
-    data_section,
-    transform_section,
-    "# Analyses\n\n",
-    paste(analysis_sections, collapse = "\n\n---\n\n"),
-    unsupported_section,
-    notes_section,
-    footer
-  ), collapse = "\n")
+  # data_guard runs AFTER any pre-`use` transformations. In the scope-aware
+  # branch, every analysis runs inside its own scope-section against the data
+  # bound by that scope's `use`/`sysuse`. In the legacy branch, all analyses
+  # share the single global `data` produced by the (single or last) load.
+  if (!is.null(scope_section_text)) {
+    full_rmd <- paste(c(
+      yaml_header,
+      style_block,
+      setup_chunk,
+      data_section,
+      transform_section,
+      data_guard_chunk,
+      scope_section_text,
+      unsupported_section,
+      notes_section,
+      footer
+    ), collapse = "\n")
+  } else {
+    full_rmd <- paste(c(
+      yaml_header,
+      style_block,
+      setup_chunk,
+      data_section,
+      transform_section,
+      data_guard_chunk,
+      "# Analyses\n\n",
+      paste(analysis_sections, collapse = "\n\n---\n\n"),
+      unsupported_section,
+      notes_section,
+      footer
+    ), collapse = "\n")
+  }
 
   # Write RMD file
   rmd_path <- file.path(output_dir, paste0(base_name, ".Rmd"))

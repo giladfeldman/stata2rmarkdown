@@ -17,3 +17,9 @@ Translates Stata operators, functions, special variables, and common
 patterns into their R equivalents. Used internally by gen, replace,
 if-qualifiers, egen, and other command converters.
 }
+\examples{
+convert_stata_expr("ln(income)")
+convert_stata_expr("x == 1 & y ~= 0")
+convert_stata_expr("missing(age)")
+convert_stata_expr("inlist(region, 1, 2, 3)")
+}

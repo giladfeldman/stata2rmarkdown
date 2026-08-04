@@ -17,3 +17,12 @@ A list containing \code{data}, \code{metadata}, \code{value_labels},
 Reads a Stata \code{.dta} file using \pkg{haven} and extracts variable
 metadata, value labels, and dataset-level attributes.
 }
+\examples{
+\dontrun{
+# Parse a Stata .dta file
+dta_info <- parse_dta("survey_data.dta")
+dta_info$n_obs
+dta_info$n_vars
+head(dta_info$metadata)
+}
+}

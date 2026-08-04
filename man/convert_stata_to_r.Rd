@@ -18,3 +18,9 @@ A list with \code{r_code}, \code{packages}, \code{analysis_type}, etc.
 Dispatches a parsed Stata command to the appropriate converter function
 and returns the generated R code along with metadata.
 }
+\examples{
+cmd <- parse_single_stata_command("regress y x1 x2, robust")
+result <- convert_stata_to_r(cmd)
+cat(result$r_code)
+result$analysis_type
+}

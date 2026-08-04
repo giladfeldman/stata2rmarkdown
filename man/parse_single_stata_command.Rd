@@ -19,3 +19,13 @@ Decomposes a raw Stata command string following the standard Stata
 command anatomy: \code{[prefix:] command [varlist] [=exp] [if exp]
 [in range] [using filename] [, options]}.
 }
+\examples{
+cmd <- parse_single_stata_command("regress y x1 x2, robust")
+cmd$command_type
+cmd$variables
+cmd$options
+
+cmd2 <- parse_single_stata_command("gen newvar = oldvar + 1 if group == 1")
+cmd2$command_type
+cmd2$if_qualifier
+}

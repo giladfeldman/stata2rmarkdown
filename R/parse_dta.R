@@ -9,6 +9,14 @@
 #' @param dta_path Path to the .DTA file.
 #' @return A list containing \code{data}, \code{metadata}, \code{value_labels},
 #'   \code{dataset_label}, \code{n_obs}, \code{n_vars}, and \code{path}.
+#' @examples
+#' \dontrun{
+#' # Parse a Stata .dta file
+#' dta_info <- parse_dta("survey_data.dta")
+#' dta_info$n_obs
+#' dta_info$n_vars
+#' head(dta_info$metadata)
+#' }
 #' @export
 parse_dta <- function(dta_path) {
   if (!requireNamespace("haven", quietly = TRUE)) {
@@ -18,25 +26,25 @@ parse_dta <- function(dta_path) {
   # Read Stata data file with all metadata preserved
   data <- read_dta(dta_path)
 
-  # Extract variable metadata
+  # Extract variable metadata. Each per-variable attribute extractor MUST
+  # return a length-1 scalar so data.frame() can bind it as a column with
+  # nrow == length(data). Some .dta files have variables whose `label`
+  # attribute is mis-stored as a multi-value vector (haven quirk seen in the
+  # wild when value-labels leak into the label slot) — coerce defensively to
+  # avoid "arguments imply differing number of rows" errors.
+  scalar_chr <- function(x, default = "") {
+    if (is.null(x) || length(x) == 0) return(default)
+    if (length(x) > 1) return(paste(as.character(x), collapse = "; "))
+    as.character(x)
+  }
   var_info <- data.frame(
     name = names(data),
-    label = sapply(data, function(x) {
-      lbl <- attr(x, "label")
-      if (is.null(lbl)) "" else lbl
-    }),
-    type = sapply(data, function(x) {
-      if (haven::is.labelled(x)) {
-        "labelled"
-      } else {
-        class(x)[1]
-      }
-    }),
-    format = sapply(data, function(x) {
-      fmt <- attr(x, "format.stata")
-      if (is.null(fmt)) "" else fmt
-    }),
-    n_missing = sapply(data, function(x) sum(is.na(x))),
+    label = vapply(data, function(x) scalar_chr(attr(x, "label")), character(1)),
+    type = vapply(data, function(x) {
+      if (haven::is.labelled(x)) "labelled" else class(x)[1]
+    }, character(1)),
+    format = vapply(data, function(x) scalar_chr(attr(x, "format.stata")), character(1)),
+    n_missing = vapply(data, function(x) sum(is.na(x)), integer(1)),
     stringsAsFactors = FALSE
   )
 
