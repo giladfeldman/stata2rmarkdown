@@ -4,10 +4,15 @@
 \alias{convert_stata_expr}
 \title{Convert a Stata expression to an R expression}
 \usage{
-convert_stata_expr(expr)
+convert_stata_expr(expr, glue_fragments = TRUE)
 }
 \arguments{
 \item{expr}{Character string containing a Stata expression.}
+
+\item{glue_fragments}{Apply Stata's expression-lexer rule that joins
+whitespace-separated name fragments inside parenthesized subexpressions
+(default TRUE). If-qualifier conversion passes FALSE because real Stata
+does not glue there.}
 }
 \value{
 Character string containing the equivalent R expression.

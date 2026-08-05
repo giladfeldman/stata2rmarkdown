@@ -93,6 +93,46 @@ convert_stata_date_literals <- function(expr) {
   expr
 }
 
+#' Glue juxtaposed name fragments inside parenthesized subexpressions
+#'
+#' Applies Stata's identifier-scanning rule (see the call site in
+#' convert_stata_expr): within paren depth >= 1, adjacent name-character runs
+#' separated by spaces/tabs are one token. Matches never cross a paren (parens
+#' are not name characters), so segment-wise application is exact.
+#' @noRd
+glue_paren_name_fragments <- function(expr) {
+  if (is.null(expr) || !nzchar(expr) || !grepl("(", expr, fixed = TRUE)) return(expr)
+  glue_rx <- "([A-Za-z_][A-Za-z0-9_]*)[ \t]+([A-Za-z0-9_]+)"
+  chars <- strsplit(expr, "", fixed = TRUE)[[1]]
+  out <- character(0)
+  buf <- character(0)
+  depth <- 0L
+  flush_seg <- function(buf, depth) {
+    seg <- paste0(buf, collapse = "")
+    if (depth > 0L && nzchar(seg)) {
+      repeat {
+        glued <- gsub(glue_rx, "\\1\\2", seg, perl = TRUE)
+        if (identical(glued, seg)) break
+        seg <- glued
+      }
+    }
+    seg
+  }
+  for (ch in chars) {
+    if (ch == "(") {
+      out <- c(out, flush_seg(buf, depth), "("); buf <- character(0)
+      depth <- depth + 1L
+    } else if (ch == ")") {
+      out <- c(out, flush_seg(buf, depth), ")"); buf <- character(0)
+      depth <- max(depth - 1L, 0L)
+    } else {
+      buf <- c(buf, ch)
+    }
+  }
+  out <- c(out, flush_seg(buf, depth))
+  paste0(out, collapse = "")
+}
+
 #' Convert a Stata expression to an R expression
 #'
 #' Translates Stata operators, functions, special variables, and common
@@ -100,6 +140,10 @@ convert_stata_date_literals <- function(expr) {
 #' if-qualifiers, egen, and other command converters.
 #'
 #' @param expr Character string containing a Stata expression.
+#' @param glue_fragments Apply Stata's expression-lexer rule that joins
+#'   whitespace-separated name fragments inside parenthesized subexpressions
+#'   (default TRUE). If-qualifier conversion passes FALSE because real Stata
+#'   does not glue there.
 #' @return Character string containing the equivalent R expression.
 #' @examples
 #' convert_stata_expr("ln(income)")
@@ -107,7 +151,7 @@ convert_stata_date_literals <- function(expr) {
 #' convert_stata_expr("missing(age)")
 #' convert_stata_expr("inlist(region, 1, 2, 3)")
 #' @export
-convert_stata_expr <- function(expr) {
+convert_stata_expr <- function(expr, glue_fragments = TRUE) {
   if (is.null(expr) || nchar(trimws(expr)) == 0) return("")
 
   expr <- trimws(expr)
@@ -125,6 +169,24 @@ convert_stata_expr <- function(expr) {
     strings[[key]] <- match_str
     expr <- sub(str_pattern, key, expr, perl = TRUE)
   }
+
+  # --- Juxtaposed name fragments glue into ONE name inside parens (Stata) ---
+  # Stata's expression scanner concatenates adjacent name-character runs into a
+  # single token before lookup, but ONLY inside parenthesized subexpressions in
+  # RHS/expression position: `(cd_ed_ con _1 -1)/6` IS `(cd_ed_con_1 -1)/6`
+  # (rc=0; the error for `(zz_ qq _1 -1)/6` names the GLUED token "zz_qq_1 not
+  # found"; digit runs glue too, `(x 2)` == x2; independent of `set varabbrev`;
+  # verified real Stata 19 + 14). It does NOT glue at expression top level
+  # (`gen t = ab c_def` -> invalid 'c_def' r(198)), in `if` qualifiers
+  # (`... if cd_ed_ con _1 == 3` -> invalid 'con' r(198)), varlists, factor/TS
+  # operands, or the LHS — so gluing here is depth-aware and the if-qualifier
+  # path opts out via glue_fragments=FALSE. A blanket whitespace-strip would
+  # silently COMPUTE where Stata errors (and, applied to varlists, would drop a
+  # regressor from `regress y x1 x2`). Runs after string protection (never
+  # inside literals), before every other pass. Evidence: 2026-08-05 rejection
+  # re-audit, 2Rmarkdown docs/FINDINGS_2026-08-05_reopened_rejections_audit.md
+  # §1 incl. the second auditor's context table.
+  if (isTRUE(glue_fragments)) expr <- glue_paren_name_fragments(expr)
 
   # --- Stata saved results r(...) -> module-level captured scalars ---
   # A preceding `summarize`/`sum` leaves scalars in r() (r(mean), r(N), r(sd),
@@ -271,7 +333,10 @@ convert_stata_expr <- function(expr) {
 #' @noRd
 convert_if_qualifier <- function(if_expr) {
   if (is.null(if_expr) || nchar(trimws(if_expr)) == 0) return(NULL)
-  convert_stata_expr(if_expr)
+  # glue_fragments=FALSE: Stata does NOT glue name fragments in `if`
+  # qualifiers (`... if cd_ed_ con _1 == 3` -> invalid 'con', r(198); verified
+  # real Stata 19, 2026-08-05). Gluing here would compute where Stata errors.
+  convert_stata_expr(if_expr, glue_fragments = FALSE)
 }
 
 #' Convert Stata in-qualifier to R row subsetting

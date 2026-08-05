@@ -31,8 +31,9 @@ generate_rmd(
 
 \item{base_name}{Optional base name for output files.}
 
-\item{conversion_notes}{A list of notes (each with \code{level} and
-\code{message}) to surface in the generated document.}
+\item{conversion_notes}{A list of notes (each with \code{level} and \code{message})
+emitted during path resolution and conversion. Rendered as a Markdown table
+in the Conversion Notes section of the output document.}
 }
 \value{
 A list with \code{rmd_path} and \code{data_path}.

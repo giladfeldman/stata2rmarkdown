@@ -216,3 +216,45 @@ test_that("Stata observation subscripting var[_n±k] converts to lag/lead", {
   expect_equal(convert_stata_expr("_n"), "row_number()")
   expect_equal(convert_stata_expr("_N"), "n()")
 })
+
+test_that("juxtaposed name fragments glue into one name, as Stata's expression lexer does", {
+  # 2026-08-05 rejection re-audit (2Rmarkdown docs/FINDINGS_2026-08-05_reopened_
+  # rejections_audit.md §1): real Stata 19 EXECUTES `gen cd_ed_c_1 = (cd_ed_ con _1 -1)/6`
+  # — inside an expression whitespace is insignificant and adjacent name-character
+  # runs concatenate into ONE token before lookup (`(zz_ qq _1 -1)/6` errors with
+  # the GLUED name "zz_qq_1 not found"; `(pri ce)` == price; `(x 2)` == x2;
+  # independent of `set varabbrev`). b34jg lines 395-396 rendered as parse errors
+  # for 71 days under a wrong "source typo" ruling because this rule was
+  # unimplemented. Test written RED-first against the unfixed converter.
+  expect_equal(convert_stata_expr("(cd_ed_ con _1 -1)/6"), "(cd_ed_con_1 -1)/6")
+  expect_equal(convert_stata_expr("(cd_ed_ con _2 -1)/6"), "(cd_ed_con_2 -1)/6")
+  expect_equal(convert_stata_expr("(x 2)"), "(x2)")            # digit runs glue too
+  expect_equal(convert_stata_expr("price + weight"), "price + weight")  # never across operators
+  # Never inside string literals:
+  expect_equal(convert_stata_expr('q1079 == "Associate degree in college (2-year)"'),
+               'q1079 == "Associate degree in college (2-year)"')
+  # End-to-end: the mutate() emitted for the b34jg line must be parseable R.
+  parsed <- list(variables = list(target = "cd_ed_c_1",
+                                  expression = "(cd_ed_ con _1 -1)/6"),
+                 raw = "gen cd_ed_c_1 = (cd_ed_ con _1 -1)/6")
+  out <- convert_gen(parsed, NULL)
+  expect_silent(parse(text = out$r_code))
+})
+
+test_that("fragment gluing is scoped to parenthesized RHS position only (2nd-auditor narrowing)", {
+  # Independent 2nd triple pass + own reproduction (2026-08-05): Stata does NOT
+  # glue at expression top level (`gen t = ab c_def` -> invalid 'c_def' r(198))
+  # and does NOT glue inside `if` qualifiers (`replace y = 9 if cd_ed_ con _1
+  # == 3` -> invalid 'con' r(198), reproduced in real Stata 19 this session).
+  # Gluing is identifier scanning inside parenthesized subexpressions in
+  # RHS/expression position. A blanket strip would silently compute where
+  # Stata errors. Written RED-first against the over-broad first fix.
+  expect_equal(convert_stata_expr("ab c_def"), "ab c_def")       # depth 0: no glue
+  expect_equal(convert_stata_expr("(ab c_def)"), "(abc_def)")    # depth >0: glue
+  expect_equal(convert_if_qualifier("cd_ed_ con _1 == 3"),
+               "cd_ed_ con _1 == 3")                              # qualifier: never glue
+  expect_equal(convert_if_qualifier("(cd_ed_ con _1) == 3"),
+               "(cd_ed_ con _1) == 3")                            # qualifier even in parens
+  # The b34jg lines stay fixed (parenthesized RHS):
+  expect_equal(convert_stata_expr("(cd_ed_ con _1 -1)/6"), "(cd_ed_con_1 -1)/6")
+})

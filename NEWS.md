@@ -1,3 +1,14 @@
+# stata2rmarkdown 0.2.1
+
+- Stata expression-lexer parity: whitespace-separated name fragments inside
+  parenthesized RHS subexpressions now glue into one identifier, as real Stata
+  does (`(cd_ed_ con _1 -1)/6` == `(cd_ed_con_1 -1)/6`; verified Stata 19+14).
+  Scoped precisely: no gluing at expression top level, in `if` qualifiers,
+  varlists, factor/time-series operands, or the LHS — real Stata errors there
+  (r(198)), and so does the generated R. Closes the b34jg residual errors
+  (YELLOW -> GREEN). Evidence: 2Rmarkdown
+  docs/FINDINGS_2026-08-05_reopened_rejections_audit.md §1.
+
 # stata2rmarkdown 0.2.0
 
 First publish since 2026-03-29 — this release carries ~35 commits of fixes
