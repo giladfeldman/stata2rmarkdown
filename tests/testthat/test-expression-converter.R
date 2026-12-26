@@ -74,7 +74,7 @@ test_that("convert_summarize/drop/keep emit parseable select() for wildcards", {
   s <- convert_summarize(list(variables = list(all = c("tot*")), options = list()), NULL)
   expect_false(grepl("select(tot*)", s$r_code, fixed = TRUE))
   expect_true(grepl('starts_with("tot")', s$r_code, fixed = TRUE))
-  expect_silent(parse(text = gsub("\n", " ", s$r_code)))
+  expect_silent(parse(text = s$r_code))
   # drop average*
   d <- convert_drop(list(variables = list(all = c("average*")), if_qualifier = NULL), NULL)
   expect_true(grepl('starts_with("average")', d$r_code, fixed = TRUE))

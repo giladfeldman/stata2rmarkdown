@@ -1,9 +1,9 @@
 Package: stata2rmarkdown
 Title: Convert Stata .do Files to Reproducible R Markdown Reports
-Version: 0.2.1
+Version: 0.3.0
 Authors@R: c(
     person("Gilad", "Feldman", email = "giladfel@gmail.com",
-           role = c("aut", "cre"), comment = c(ORCID = "0000-0003-2990-8997"))
+           role = c("aut", "cre"), comment = c(ORCID = "0000-0003-2812-6599"))
   )
 Description: Deterministic converter for Stata .do syntax files to R Markdown
     documents targeting the fixest + modelsummary + tidyverse ecosystem.
@@ -11,9 +11,11 @@ Description: Deterministic converter for Stata .do syntax files to R Markdown
     Parses Stata commands (regress, xtreg, ivregress, logit, probit, egen,
     merge, reshape, etc.), expands macros (local, global, foreach, forvalues),
     and generates self-contained R Markdown reports with original Stata syntax
-    preserved as foldable comments. Validated against Stata MP 19.5 with exact
-    numerical matching across OLS, robust SE, panel FE/RE, IV/2SLS, logit, and
-    probit models.
+    preserved as foldable comments. The R functions used for OLS,
+    robust SE, panel, IV/2SLS, logit, and probit models were compared with
+    Stata MP 19.5 output on teaching data sets and agreed within a small
+    tolerance. Commands and options that are not converted are listed in each
+    report.
 License: MIT + file LICENSE
 URL: https://github.com/giladfeldman/STATA2Rmarkdown
 BugReports: https://github.com/giladfeldman/STATA2Rmarkdown/issues
@@ -40,6 +42,7 @@ Suggests:
     AER,
     MASS,
     testthat (>= 3.0.0),
+    yaml,
     shiny,
     knitr
 VignetteBuilder: knitr

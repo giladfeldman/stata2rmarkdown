@@ -60,8 +60,10 @@ parse_do <- function(do_path) {
   })
 
   # Filter out empty/NULL commands
-  parsed <- parsed[!sapply(parsed, is.null)]
-  parsed <- parsed[sapply(parsed, function(x) nchar(trimws(x$raw)) > 0)]
+  # vapply, not sapply: on a file with no command sapply() returns list() and
+  # the subscript failed ("invalid subscript type 'list'").
+  parsed <- parsed[!vapply(parsed, is.null, logical(1))]
+  parsed <- parsed[vapply(parsed, function(x) nchar(trimws(x$raw)) > 0, logical(1))]
 
   parsed
 }
@@ -103,6 +105,16 @@ remove_stata_comments <- function(lines) {
     repeat {
       open_pos <- regexpr("/\\*", line)
       if (open_pos < 0) break
+      # A `//` comment that starts before this `/*` hides it: `//*****` is a
+      # comment line, not the start of a block comment. (Before 0.3.0 it opened
+      # one, and every command up to the next `*/` was lost without a word.)
+      # The same holds after `///`, whose own marker is kept: it joins the
+      # next line to this one.
+      eol <- find_eol_comment(line)
+      if (eol$start > 0 && open_pos > eol$start) {
+        line <- substr(line, 1, if (eol$continues) eol$start + 2 else eol$start - 1)
+        break
+      }
 
       close_pos <- regexpr("\\*/", substr(line, open_pos + 2, nchar(line)))
       if (close_pos > 0) {
@@ -137,6 +149,24 @@ remove_stata_comments <- function(lines) {
   }
 
   result
+}
+
+#' Find the first `//` or `///` of a line that is not inside a string
+#'
+#' @param line A single line of Stata code
+#' @return list(start = position of the first slash or 0, continues = is it `///`)
+#' @noRd
+find_eol_comment <- function(line) {
+  chars <- strsplit(line, "")[[1]]
+  n <- length(chars)
+  in_dquote <- FALSE
+  for (i in seq_len(n)) {
+    if (chars[i] == '"') in_dquote <- !in_dquote
+    if (!in_dquote && chars[i] == "/" && i < n && chars[i + 1] == "/") {
+      return(list(start = i, continues = i + 2 <= n && chars[i + 2] == "/"))
+    }
+  }
+  list(start = 0L, continues = FALSE)
 }
 
 #' Remove // end-of-line comment, respecting strings and ///
@@ -801,6 +831,7 @@ parse_single_stata_command <- function(cmd_text) {
     options_str = options_str,
     if_qualifier = if_qual,
     in_qualifier = in_qual,
+    weight = qualifiers$weight,
     using = using,
     prefix = prefix,
     by_vars = by_vars,
@@ -992,8 +1023,17 @@ extract_qualifiers <- function(body) {
   # in the body lets `[pweight + = + weight]` leak into formula context and
   # break R parsing (the bracket cluster gets treated as additional varlist
   # tokens by the regression converter). Capture both before extract_variables.
-  weight_pattern <- '\\s*\\[(aweight|pweight|fweight|iweight|aw|pw|fw|iw)\\s*=\\s*[^]]+\\]'
+  # The weight text is kept in `weight` (it used to be discarded here, so no
+  # converter and no report could know the command was weighted).
+  weight <- NULL
+  # Every spelling Stata reads: [w]eight, [aw]eight, [fw]eight, [pw]eight,
+  # [iw]eight, [freq]uency, [cell]size, each down to its shortest form. `==`
+  # after the name is a comparison in a subscript, not a weight.
+  weight_pattern <- paste0('\\s*\\[\\s*(?:[afpi]?w(?:e(?:i(?:g(?:h(?:t)?)?)?)?)?|',
+                           'freq(?:u(?:e(?:n(?:c(?:y)?)?)?)?)?|cell(?:s(?:i(?:z(?:e)?)?)?)?)',
+                           '\\s*=(?!=)\\s*[^]]+\\]')
   if (grepl(weight_pattern, body, ignore.case = TRUE, perl = TRUE)) {
+    weight <- trimws(regmatches(body, regexpr(weight_pattern, body, ignore.case = TRUE, perl = TRUE)))
     body <- trimws(sub(weight_pattern, '', body, ignore.case = TRUE, perl = TRUE))
   }
 
@@ -1006,7 +1046,8 @@ extract_qualifiers <- function(body) {
     body <- trimws(substr(body, 1, if_pos - 1L))
   }
 
-  list(body = body, if_qualifier = if_qual, in_qualifier = in_qual, using = using)
+  list(body = body, if_qualifier = if_qual, in_qualifier = in_qual, using = using,
+       weight = weight)
 }
 
 #' Parse Stata options string into a named list

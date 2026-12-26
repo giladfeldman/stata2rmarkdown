@@ -1,7 +1,7 @@
 # Regression tests for the round-3 CSI "CSI data Reanalysis" multi-covariate
 # main model. Each test pins a converter fix that was needed to reproduce the
 # ground-truth logistic (OR rateravg = 1.288051), LPM, saved-result PR, and
-# pwcorr. See docs/handoff/2026-07-02 CSI main-model work.
+# pwcorr.
 
 # --- encode: honor gen()/generate() as the NEW column name (Defect A/C) ---
 

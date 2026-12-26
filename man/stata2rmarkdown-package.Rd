@@ -6,7 +6,7 @@
 \alias{stata2rmarkdown-package}
 \title{stata2rmarkdown: Convert Stata .do Files to Reproducible R Markdown Reports}
 \description{
-Deterministic converter for Stata .do syntax files to R Markdown documents targeting the fixest + modelsummary + tidyverse ecosystem. Designed for academic economics and finance research replication. Parses Stata commands (regress, xtreg, ivregress, logit, probit, egen, merge, reshape, etc.), expands macros (local, global, foreach, forvalues), and generates self-contained R Markdown reports with original Stata syntax preserved as foldable comments. Validated against Stata MP 19.5 with exact numerical matching across OLS, robust SE, panel FE/RE, IV/2SLS, logit, and probit models.
+Deterministic converter for Stata .do syntax files to R Markdown documents targeting the fixest + modelsummary + tidyverse ecosystem. Designed for academic economics and finance research replication. Parses Stata commands (regress, xtreg, ivregress, logit, probit, egen, merge, reshape, etc.), expands macros (local, global, foreach, forvalues), and generates self-contained R Markdown reports with original Stata syntax preserved as foldable comments. The R functions used for OLS, robust SE, panel, IV/2SLS, logit, and probit models were compared with Stata MP 19.5 output on teaching data sets and agreed within a small tolerance. Commands and options that are not converted are listed in each report.
 }
 \seealso{
 Useful links:
@@ -17,11 +17,11 @@ Useful links:
 
 }
 \author{
-\strong{Maintainer}: Gilad Feldman \email{giladfel@gmail.com} (\href{https://orcid.org/0000-0003-2990-8997}{ORCID})
+\strong{Maintainer}: Gilad Feldman \email{giladfel@gmail.com} (\href{https://orcid.org/0000-0003-2812-6599}{ORCID})
 
 Authors:
 \itemize{
-  \item Gilad Feldman \email{giladfel@gmail.com} (\href{https://orcid.org/0000-0003-2990-8997}{ORCID})
+  \item Gilad Feldman \email{giladfel@gmail.com} (\href{https://orcid.org/0000-0003-2812-6599}{ORCID})
 }
 
 }

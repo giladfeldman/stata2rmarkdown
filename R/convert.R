@@ -25,7 +25,16 @@
 #'     \item{data_path}{Path to the saved .rds data file (or \code{NULL}).}
 #'     \item{parsed}{List of parsed Stata commands.}
 #'     \item{converted}{List of converted R code blocks.}
-#'     \item{coverage}{Numeric. Percentage of commands successfully converted.}
+#'     \item{coverage}{Numeric. Percentage of commands for which R code was written.
+#'       It does not say the conversion is complete: read \code{status}.}
+#'     \item{status}{One of \code{"complete"}, \code{"partial"}, \code{"unrendered"},
+#'       \code{"failed"}, \code{"empty"}, derived from the conversion ledger and from
+#'       the rendered report (see \code{\link{conversion_result}}).}
+#'     \item{ok}{\code{TRUE} only when \code{status} is \code{"complete"}: every command,
+#'       weight, \code{if}, \code{in}, by-prefix and option was converted, the report
+#'       rendered, and no analysis failed while it was produced.}
+#'     \item{conversion}{The full result from \code{\link{conversion_result}}, with
+#'       one entry per directive.}
 #'   }
 #'
 #' @examples
@@ -53,9 +62,21 @@ convert_do_to_rmd <- function(do_path,
     stop("File not found: ", do_path, call. = FALSE)
   }
 
-  if (is.null(base_name)) {
-    base_name <- tools::file_path_sans_ext(basename(do_path))
+  # A data file that was named and is not there used to be ignored: the
+  # report was then built without data and still returned as a success.
+  if (!is.null(dta_path) && !(is.character(dta_path) && length(dta_path) == 1L && file.exists(dta_path))) {
+    stop("Data file not found: ", paste(as.character(dta_path), collapse = " "), call. = FALSE)
   }
+
+  # The report title shows the .do file's own name. The file stem on disk is
+  # derived from it with every character that is not safe in a file name or in
+  # generated code replaced, so an odd file name still converts.
+  title_name <- tools::file_path_sans_ext(basename(do_path))
+  if (is.null(base_name)) {
+    base_name <- gsub("[/\\\\:*?\"<>|`[:cntrl:]]", "_", title_name)
+    if (!nzchar(trimws(base_name)) || grepl("^\\.+$", trimws(base_name))) base_name <- "stata_conversion"
+  }
+  .s2r_check_base_name(base_name)
 
   if (is.null(output_dir)) {
     output_dir <- file.path("output",
@@ -77,8 +98,9 @@ convert_do_to_rmd <- function(do_path,
   parsed <- parse_do(do_path)
   message(sprintf("Parsed %d commands from %s", length(parsed), basename(do_path)))
 
-  # Step 3: Convert commands
+  # Step 3: Convert commands, and record what became of every directive
   converted <- convert_all_commands(parsed, dta_info)
+  ledger <- build_conversion_ledger(converted)
 
   n_total <- length(converted)
   n_skip <- sum(vapply(converted, function(x) isTRUE(x$skip), logical(1)))
@@ -115,7 +137,9 @@ convert_do_to_rmd <- function(do_path,
     converted_code = converted,
     output_dir = output_dir,
     options = options,
-    base_name = base_name
+    base_name = base_name,
+    report_title = title_name,
+    ledger = ledger
   )
 
   # Step 6: Render HTML
@@ -134,12 +158,20 @@ convert_do_to_rmd <- function(do_path,
     })
   }
 
+  # Step 7: Derive the status. It is never set by hand: it follows from the
+  # ledger and from what the rendered report says about its own chunks.
+  conversion <- conversion_outcome(ledger, html_path = html_path, render_attempted = render_html)
+  message(sprintf("Conversion status: %s", conversion$status))
+
   list(
     rmd_path = rmd_result$rmd_path,
     html_path = html_path,
     data_path = data_path,
     parsed = parsed,
     converted = converted,
-    coverage = coverage
+    coverage = coverage,
+    status = conversion$status,
+    ok = conversion$ok,
+    conversion = conversion
   )
 }

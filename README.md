@@ -9,7 +9,7 @@ Install from GitHub:
 
 ```r
 # install.packages("remotes")
-remotes::install_github("giladfeldman/STATA2Rmarkdown", subdir = "pkg/stata2rmarkdown")
+remotes::install_github("giladfeldman/stata2rmarkdown")
 ```
 
 ## Quick Start
@@ -40,9 +40,14 @@ rmd       <- generate_rmd(
   equivalents (`ln()` -> `log()`, `~=` -> `!=`, `_n` -> `row_number()`, etc.).
 - **Self-contained output**: generated `.Rmd` includes original Stata syntax as
   foldable code blocks for easy comparison.
-- **Validated**: exact numerical match against Stata MP 19.5 for OLS, robust SE,
-  panel FE/RE, IV/2SLS, logit, and probit models.
-- **95.9% coverage** across 237 real `.do` files from academic research.
+- **Compared with Stata**: the R functions used for OLS, robust SE, panel FE/RE,
+  IV/2SLS, logit, and probit models were compared with Stata MP 19.5 output on
+  teaching data sets and agreed within a small tolerance. These tests check the
+  R methods, not every converted file, so compare your own results with Stata.
+- **Not applied yet**: weights, by-prefixes, and clustered or robust standard
+  errors in `xtreg`. The report lists each one as not converted.
+- **Coverage**: some R code was written for 92.5% of the commands (13,348 of
+  14,429) in 237 `.do` files, measured with version 0.1.0.
 
 ## License
 

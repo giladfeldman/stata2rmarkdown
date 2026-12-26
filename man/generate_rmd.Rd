@@ -12,7 +12,9 @@ generate_rmd(
   output_dir,
   options = list(),
   base_name = NULL,
-  conversion_notes = list()
+  conversion_notes = list(),
+  report_title = NULL,
+  ledger = NULL
 )
 }
 \arguments{
@@ -34,9 +36,18 @@ generate_rmd(
 \item{conversion_notes}{A list of notes (each with \code{level} and \code{message})
 emitted during path resolution and conversion. Rendered as a Markdown table
 in the Conversion Notes section of the output document.}
+
+\item{report_title}{Optional title shown in the report header (the user's
+.do file name). Defaults to \code{base_name}.}
+
+\item{ledger}{The conversion ledger from \code{\link{build_conversion_ledger}}.
+When \code{NULL} (default) it is built from \code{converted_code} and
+\code{conversion_notes}. It is written as the "Conversion status" section
+at the top of the report: every command, weight, \code{if}, \code{in},
+by-prefix and option that was not converted is listed there with the reason.}
 }
 \value{
-A list with \code{rmd_path} and \code{data_path}.
+A list with \code{rmd_path}, \code{data_path} and \code{ledger}.
 }
 \description{
 Assembles a self-contained R Markdown document with a YAML header,

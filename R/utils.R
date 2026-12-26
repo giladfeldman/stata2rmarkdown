@@ -7,17 +7,18 @@
 `%||%` <- function(x, y) if (!is.null(x)) x else y
 
 #' Safe variable quoting for R code
-#' Backticks variable names with special characters
+#'
+#' The single-name form of esc_r_name(): the result always parses to exactly
+#' that one name, whatever the name contains (a backtick inside it can no
+#' longer end the name), and reserved words and names starting with a digit or
+#' underscore are quoted. The empty string and NA are refused.
 #'
 #' @param var Variable name
 #' @return Properly quoted variable name
 #' @noRd
 quote_var <- function(var) {
-  if (grepl("[^a-zA-Z0-9_.]", var) || grepl("^[0-9]", var)) {
-    paste0("`", var, "`")
-  } else {
-    var
-  }
+  stopifnot(is.character(var), length(var) == 1L)
+  esc_r_name(var)
 }
 
 #' Build a c() string from variable names for generated R code

@@ -43,7 +43,16 @@ A list with components:
 \item{data_path}{Path to the saved .rds data file (or \code{NULL}).}
 \item{parsed}{List of parsed Stata commands.}
 \item{converted}{List of converted R code blocks.}
-\item{coverage}{Numeric. Percentage of commands successfully converted.}
+\item{coverage}{Numeric. Percentage of commands for which R code was written.
+It does not say the conversion is complete: read \code{status}.}
+\item{status}{One of \code{"complete"}, \code{"partial"}, \code{"unrendered"},
+\code{"failed"}, \code{"empty"}, derived from the conversion ledger and from
+the rendered report (see \code{\link{conversion_result}}).}
+\item{ok}{\code{TRUE} only when \code{status} is \code{"complete"}: every command,
+weight, \code{if}, \code{in}, by-prefix and option was converted, the report
+rendered, and no analysis failed while it was produced.}
+\item{conversion}{The full result from \code{\link{conversion_result}}, with
+one entry per directive.}
 }
 }
 \description{

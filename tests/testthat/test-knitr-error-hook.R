@@ -1,4 +1,4 @@
-# R-0010: the generated .Rmd setup chunk must install a GLOBAL knitr error hook
+# the generated .Rmd setup chunk must install a GLOBAL knitr error hook
 # that downgrades KNOWN infrastructure errors (missing package, object-not-found,
 # could-not-find-function, etc.) to friendly HTML info-notes so a single failing
 # chunk does not make the whole knitted report look broken. UNKNOWN errors still

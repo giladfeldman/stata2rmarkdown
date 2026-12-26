@@ -14,7 +14,10 @@
 #' @param parsed_commands List of parsed commands from \code{\link{parse_do}}.
 #' @param dta_info Data info from \code{\link{parse_dta}} (can be \code{NULL}).
 #' @return A list of conversion results, each containing \code{r_code},
-#'   \code{packages}, \code{analysis_type}, and \code{is_transformation}.
+#'   \code{packages}, \code{analysis_type}, \code{is_transformation} and
+#'   \code{directives}: what became of the command and of each weight,
+#'   \code{if}, \code{in}, by-prefix and option on it (see
+#'   \code{\link{build_conversion_ledger}}).
 #' @examples
 #' \dontrun{
 #' parsed <- parse_do("analysis.do")
@@ -40,6 +43,17 @@ convert_all_commands <- function(parsed_commands, dta_info = NULL) {
     cmd <- parsed_commands[[i]]
     result <- convert_stata_to_r(cmd, state_dta_info)
     result$order <- i
+    result$stata_command <- cmd$command_type
+    # What became of this command and of every qualifier and option on it.
+    # Examined with the state the command itself was converted with.
+    result$directives <- tryCatch(
+      .s2r_examine_command(cmd, result, state_dta_info),
+      error = function(e) {
+        list(list(key = "", text = .s2r_short(cmd$raw), status = "failed",
+                  detail = paste0("the converter could not check what it did with this command: ",
+                                  conditionMessage(e))))
+      }
+    )
     # R1a: only override is_transformation if the converter didn't already set
     # it. eststo/esttab and similar housekeeping commands set it themselves and
     # need to be preserved in the per-scope rendering pipeline.
@@ -67,7 +81,7 @@ convert_all_commands <- function(parsed_commands, dta_info = NULL) {
   }
 
   # Remove NULL / skip results
-  results <- results[!sapply(results, is.null)]
+  results <- results[!vapply(results, is.null, logical(1))]
   results
 }
 
@@ -305,18 +319,42 @@ convert_stata_to_r <- function(parsed_command, dta_info = NULL) {
     convert_unsupported
   )
 
+  # Many converters write the command text after `# ` in the generated code.
+  # A line break inside that text would end the comment and start a line of
+  # R code, so every converter that does not handle blocks itself gets the
+  # command on one line (which is what a continued Stata command means).
+  block_converters <- list(convert_mata, convert_program_block, convert_foreach_block,
+                           convert_forvalues_block, convert_if_block, convert_else_block,
+                           convert_unsupported)
+  if (!any(vapply(block_converters, identical, logical(1), converter))) {
+    parsed_command <- .s2r_one_line(parsed_command)
+  }
+
   tryCatch(
     converter(parsed_command, dta_info),
     error = function(e) {
       list(
-        r_code = paste0("# Error converting: ", cmd_type, "\n# ", e$message,
-                        "\n# Original: ", parsed_command$raw),
+        r_code = paste0("# Error converting: ", .s2r_short(cmd_type, 60L), "\n",
+                        esc_r_comment(conditionMessage(e)), "\n",
+                        esc_r_comment(paste0("Original: ", parsed_command$raw))),
         packages = character(),
         analysis_type = paste("Error:", cmd_type),
         error = e$message
       )
     }
   )
+}
+
+#' Put every character value of a parsed command on one line
+#' @noRd
+.s2r_one_line <- function(x) {
+  if (is.character(x)) return(gsub("[\r\n\f\v]+", " ", x))
+  if (is.list(x)) {
+    for (i in seq_along(x)) {
+      if (!is.null(x[[i]])) x[[i]] <- .s2r_one_line(x[[i]])
+    }
+  }
+  x
 }
 
 # ==============================================================================
@@ -400,10 +438,11 @@ convert_use <- function(parsed, dta_info) {
     filename <- paste0(filename, ".dta")
   }
 
-  # Use resolve_dta() helper from setup chunk: tries bundled-builtin .rds first
-  # (via tools::file_path_sans_ext(basename())), falls back to haven::read_dta()
-  # on the literal path. Lets `use "wooldridge/data/GPA1.dta"` succeed even
-  # when only the bundled `gpa1.rds` is present.
+  # Use resolve_dta() helper from setup chunk: it reads the named file, and
+  # when that file is not there a bundled-builtin .rds of the same stem
+  # (tools::file_path_sans_ext(basename())). Lets
+  # `use "wooldridge/data/GPA1.dta"` succeed when only the bundled `gpa1.rds`
+  # is present.
   #
   # R1b: emit an inner tryCatch so resolution failure leaves `data` set to NULL
   # rather than its previous-scope value. Subsequent analysis chunks in this
@@ -464,9 +503,11 @@ convert_sysuse <- function(parsed, dta_info) {
   filename_dta_lit <- r_string_lit(paste0(filename, ".dta"))
   # §4 (parallel-empty): same r(601)-mirror as convert_use — knit_exit on
   # failure so we don't cascade parse errors against an empty data frame.
+  # `bundled_first`: sysuse and webuse name a dataset that ships with Stata,
+  # which Stata finds before a file of that name in the working directory.
   r_code <- glue::glue(paste0(
     'data <- tryCatch(\n',
-    '  resolve_dta({filename_dta_lit}),\n',
+    '  resolve_dta({filename_dta_lit}, bundled_first = TRUE),\n',
     '  error = function(e) {{\n',
     '    cat("> **Missing data:** could not load `", {filename_dta_lit}, "`. ",\n',
     '        "Subsequent analyses are skipped to mirror Stata\'s r(601) abort.\\n",\n',
@@ -900,7 +941,7 @@ convert_decode <- function(parsed, dta_info) {
   # lowercased as `gen`), not `generate`. Honor both spellings.
   gen_opt <- parsed$options$generate %||% parsed$options$gen
   gen_var <- if (!is.null(gen_opt) && is.character(gen_opt)) gen_opt else paste0(var, "_str")
-  r_code <- glue::glue('data <- data %>% mutate({gen_var} = as.character(haven::as_factor({var})))')
+  r_code <- glue::glue('data <- data %>% mutate({gen_var} = decode_labels({var}, {esc_r_string(var)}))')
   list(r_code = r_code, packages = c("dplyr", "haven"), analysis_type = "Decode")
 }
 
@@ -1029,7 +1070,7 @@ convert_merge <- function(parsed, dta_info) {
   # Windows paths: emit using-file as an R raw-string literal (see convert_use).
   using_file_lit <- r_string_lit(using_file)
   r_code <- glue::glue('
-# Load merge dataset (resolve_dta tries bundled-builtin first)
+# Load merge dataset (resolve_dta reads the named file; a bundled dataset only when it is not there)
 merge_data <- tryCatch(
   resolve_dta({using_file_lit}),
   error = function(e) {{
@@ -1050,7 +1091,9 @@ if (!is.null(merge_data)) {{
 ')
 
   list(r_code = r_code, packages = c("dplyr", "haven"),
-       analysis_type = "Merge", variables = parsed$variables)
+       analysis_type = "Merge", variables = parsed$variables,
+       approximation = paste0("merge: Stata keeps the unmatched rows of both files and adds the variable _merge; the R code uses ",
+                              join_fn, "() and adds no _merge"))
 }
 
 convert_append <- function(parsed, dta_info) {
@@ -1069,6 +1112,7 @@ append_data <- tryCatch(
     cat("> **Missing data:** could not load `", {using_file_lit}, "` for append. ",
         "Append is skipped to mirror Stata\\u0027s silent abort.\\n",
         "> Reason: ", conditionMessage(e), "\\n", sep = "")
+    if (exists(".s2r_knit")) .s2r_knit$note(paste0("append: could not load ", {using_file_lit}, ", so its rows are missing"))
     NULL
   }}
 )
@@ -1115,8 +1159,12 @@ convert_collapse <- function(parsed, dta_info) {
     r_code <- glue::glue('data <- data %>%\n  summarise(\n    {summarise_str}\n  )')
   }
 
+  known_stats <- c("mean", "sum", "count", "max", "min", "median", "sd", "first", "last")
   list(r_code = r_code, packages = "dplyr",
-       analysis_type = "Collapse", variables = parsed$variables)
+       analysis_type = "Collapse", variables = parsed$variables,
+       approximation = if (length(stat) != 1L || !stat %in% known_stats) {
+         paste0("collapse (", paste(stat, collapse = " "), "): this statistic has no translation; the R code computes the mean instead")
+       } else NULL)
 }
 
 convert_reshape <- function(parsed, dta_info) {
@@ -1306,9 +1354,11 @@ convert_label_variable <- function(parsed, dta_info) {
       gsub("[\r\n]+", " ", raw_str)
     )
   } else {
+    # esc_r_string(): escaping the quote alone left a backslash in the label
+    # free to end the string.
     label_str <- if (is.null(label)) "" else as.character(label)
-    safe_label <- gsub('"', '\\\\"', label_str)
-    r_code <- glue::glue('attr(data${var}, "label") <- "{safe_label}"')
+    label_lit <- esc_r_string(label_str)
+    r_code <- glue::glue('attr(data${var}, "label") <- {label_lit}')
   }
   list(r_code = r_code, packages = character(), analysis_type = "Label Variable",
        is_transformation = TRUE)
@@ -1512,7 +1562,10 @@ convert_xtreg <- function(parsed, dta_info) {
   }
 
   list(r_code = r_code, packages = c("plm"),
-       analysis_type = "Panel Regression", variables = parsed$variables)
+       analysis_type = "Panel Regression", variables = parsed$variables,
+       approximation = if (!is_fe && !is_re) {
+         "xtreg without fe or re: Stata fits the random-effects (GLS) model; the R code fits the fixed-effects (within) model"
+       } else NULL)
 }
 
 #' Convert Stata mixed (mixed-effects linear) to lme4::lmer
@@ -1650,8 +1703,14 @@ convert_ivregress <- function(parsed, dta_info) {
 
   r_code <- glue::glue('model <- fixest::feols({formula_str},\n  data = data{vcov_arg}\n)\nsummary(model)')
 
+  estimator <- regmatches(paste(as.character(parsed$raw), collapse = " "),
+                          regexpr("\\bivregress\\s+[A-Za-z0-9]+", paste(as.character(parsed$raw), collapse = " "), perl = TRUE))
+  estimator <- tolower(sub("^ivregress\\s+", "", estimator))
   list(r_code = r_code, packages = "fixest",
-       analysis_type = "IV Regression", variables = parsed$variables)
+       analysis_type = "IV Regression", variables = parsed$variables,
+       approximation = if (length(estimator) == 1L && !estimator %in% "2sls") {
+         paste0("ivregress ", estimator, ": the R code fits two-stage least squares (fixest::feols), not the ", estimator, " estimator")
+       } else NULL)
 }
 
 convert_ivreg2 <- function(parsed, dta_info) {
@@ -1921,14 +1980,10 @@ convert_display <- function(parsed, dta_info) {
 convert_summarize <- function(parsed, dta_info) {
   vars <- parsed$variables$all
 
-  if (length(vars) == 0) {
-    return(list(r_code = "summary(data)", packages = "dplyr",
-                analysis_type = "Summary Statistics", variables = parsed$variables))
-  }
-
   # Stata varlists may contain `*`/`?` wildcards (e.g. `summarize tot*`);
-  # translate them to tidyselect so the generated select() parses.
-  sel_str <- varlist_to_select_str(vars)
+  # translate them to tidyselect so the generated select() parses. A bare
+  # `summarize` describes every variable, so it takes the same table path.
+  sel_str <- if (length(vars) == 0) "everything()" else varlist_to_select_str(vars)
 
   # `summarize` honors `if`/`in` — `sum y if x==1` describes only the subset.
   # The previous code always summarized the FULL frame, so a following r(mean)
@@ -1948,8 +2003,8 @@ convert_summarize <- function(parsed, dta_info) {
   # to one column statically, so resolve at runtime and only compute stats when
   # the column exists AND is numeric (otherwise leave `.r_*` as NA, no warnings).
   # paste0 (NOT glue) so the `[[ ]]`/`{}` braces stay literal.
-  last_var <- vars[length(vars)]
-  saved <- paste0(
+  last_var <- if (length(vars) > 0) vars[length(vars)] else NULL
+  saved <- if (is.null(last_var)) NULL else paste0(
     "# Stata saved results r() from the summarize above (last variable: ", last_var, ")\n",
     ".r_col <- tryCatch((", data_expr, ")[[\"", last_var, "\"]], error = function(e) NULL)\n",
     "if (is.numeric(.r_col)) {\n",
@@ -1960,10 +2015,38 @@ convert_summarize <- function(parsed, dta_info) {
     "} else { .r_N <<- NA_real_; .r_mean <<- NA_real_; .r_sd <<- NA_real_; .r_Var <<- NA_real_; .r_min <<- NA_real_; .r_max <<- NA_real_; .r_sum <<- NA_real_ }"
   )
 
+  # The table is PRINTED explicitly: the chunk is wrapped in tryCatch({ ... }) and
+  # ends with the r() saved-results block, so a bare expression would be discarded
+  # (only the last value auto-prints). Columns match Stata's summarize: Obs, Mean,
+  # Std. dev. (n-1), Min, Max. Non-numeric columns are skipped, as Stata does.
+  r_code <- glue::glue('.s2r_d <- {de} %>%
+  select({sel_str})
+.s2r_d <- .s2r_d[vapply(.s2r_d, is.numeric, logical(1))]
+.s2r_fmt <- function(v) vapply(v, function(x) format(signif(x, 7), trim = TRUE), character(1))
+print(data.frame(
+  Variable = names(.s2r_d),
+  Obs = vapply(.s2r_d, function(x) sum(!is.na(x)), numeric(1)),
+  Mean = .s2r_fmt(vapply(.s2r_d, mean, numeric(1), na.rm = TRUE)),
+  `Std. dev.` = .s2r_fmt(vapply(.s2r_d, stats::sd, numeric(1), na.rm = TRUE)),
+  Min = vapply(.s2r_d, function(x) suppressWarnings(min(x, na.rm = TRUE)), numeric(1)),
+  Max = vapply(.s2r_d, function(x) suppressWarnings(max(x, na.rm = TRUE)), numeric(1)),
+  check.names = FALSE, row.names = NULL
+), right = TRUE, row.names = FALSE)', de = data_expr)
   if (isTRUE(parsed$options$detail) || isTRUE(parsed$options$d)) {
-    r_code <- glue::glue('{de} %>%\n  select({sel_str}) %>%\n  summary()\n\n# Detailed percentiles\n{de} %>%\n  select({sel_str}) %>%\n  summarise(across(everything(), list(\n    n = ~sum(!is.na(.)),\n    mean = ~mean(., na.rm = TRUE),\n    sd = ~sd(., na.rm = TRUE),\n    min = ~min(., na.rm = TRUE),\n    p25 = ~quantile(., 0.25, na.rm = TRUE),\n    p50 = ~median(., na.rm = TRUE),\n    p75 = ~quantile(., 0.75, na.rm = TRUE),\n    max = ~max(., na.rm = TRUE)\n  )))', de = data_expr)
-  } else {
-    r_code <- glue::glue('{de} %>%\n  select({sel_str}) %>%\n  summary()', de = data_expr)
+    r_code <- paste0(r_code, glue::glue('
+
+# Detailed percentiles
+print(.s2r_d %>%
+  summarise(across(everything(), list(
+    n = ~sum(!is.na(.)),
+    mean = ~mean(., na.rm = TRUE),
+    sd = ~sd(., na.rm = TRUE),
+    min = ~min(., na.rm = TRUE),
+    p25 = ~quantile(., 0.25, na.rm = TRUE),
+    p50 = ~median(., na.rm = TRUE),
+    p75 = ~quantile(., 0.75, na.rm = TRUE),
+    max = ~max(., na.rm = TRUE)
+  ))))', de = data_expr))
   }
   r_code <- paste0(r_code, "\n\n", saved)
 
@@ -2328,8 +2411,15 @@ convert_margins <- function(parsed, dta_info) {
     r_code <- 'marginaleffects::avg_slopes(model)'
   }
 
+  # Only `margins, dydx(...)` asks for average marginal effects. A plain
+  # `margins`, or one with a list of variables, asks for predictive margins.
+  margin_list <- trimws(sub("^.*?\\bmargins\\b", "", sub(",.*$", "", paste(as.character(parsed$raw), collapse = " ")), perl = TRUE))
+  not_ame <- is.null(dydx_vars) || length(dydx_vars) == 0 || nzchar(margin_list)
   list(r_code = r_code, packages = "marginaleffects",
-       analysis_type = "Marginal Effects", variables = parsed$variables)
+       analysis_type = "Marginal Effects", variables = parsed$variables,
+       approximation = if (not_ame) {
+         "margins without dydx(), or with a list of variables, asks for predictive margins; the R code computes average marginal effects (slopes) instead"
+       } else NULL)
 }
 
 convert_test_cmd <- function(parsed, dta_info) {
@@ -2374,7 +2464,7 @@ convert_eststo <- function(parsed, dta_info) {
   # has a non-empty `models` list to render.
   body <- trimws(parsed$body %||% "")
   body_lc <- tolower(body)
-  is_clear <- identical(body_lc, "clear") || grepl("^clear\\b", body_lc)
+  is_clear <- identical(body_lc, "clear") || grepl("^(eststo\\s+)?clear\\b", body_lc)
 
   if (is_clear) {
     r_code <- '# eststo clear: reset stored-model list\nmodels <- list()'
@@ -3075,9 +3165,11 @@ if (!nzchar({path_lit}) || !dir.exists({path_lit})) {{
 # ==============================================================================
 
 convert_unsupported <- function(parsed, dta_info) {
+  # esc_r_comment() puts `# ` in front of EVERY line: an unsupported block
+  # (`while ... { ... }`) arrives here with its line breaks.
   list(
-    r_code = paste0("# TODO [STATA]: ", parsed$command_type,
-                    "\n# Original Stata command:\n# ", parsed$raw,
+    r_code = paste0(esc_r_comment(paste0("TODO [STATA]: ", parsed$command_type)),
+                    "\n# Original Stata command:\n", esc_r_comment(parsed$raw),
                     "\n# This command requires manual conversion."),
     packages = character(),
     analysis_type = paste("Unsupported:", parsed$command_type)

@@ -18,7 +18,6 @@ reproducible R Markdown reports. It parses 55+ Stata commands, translates them
 to equivalent R code using fixest, modelsummary, and tidyverse packages, and
 generates formatted R Markdown documents with original Stata syntax preserved.
 
-The package has been validated against Stata MP 19.5 with exact numerical
-matching across regression coefficients, standard errors, p-values, and
-R-squared values for 251+ Wooldridge textbook regressions and 196 additional
-10-article econometric analyses.
+The R functions the package maps to were compared with Stata MP 19.5 output on
+teaching data sets (15 Wooldridge textbook regressions and the auto data) and
+agreed within a small tolerance.

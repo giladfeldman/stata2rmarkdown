@@ -13,7 +13,10 @@ convert_all_commands(parsed_commands, dta_info = NULL)
 }
 \value{
 A list of conversion results, each containing \code{r_code},
-\code{packages}, \code{analysis_type}, and \code{is_transformation}.
+\code{packages}, \code{analysis_type}, \code{is_transformation} and
+\code{directives}: what became of the command and of each weight,
+\code{if}, \code{in}, by-prefix and option on it (see
+\code{\link{build_conversion_ledger}}).
 }
 \description{
 Iterates over a list of parsed Stata commands and converts each one to
