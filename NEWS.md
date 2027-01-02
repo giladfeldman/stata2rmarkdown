@@ -1,3 +1,58 @@
+# stata2rmarkdown 0.3.2
+
+## Changes that alter a result
+
+* **Missing values in conditions now count as in Stata, in every command.** In
+  Stata a missing value is larger than any number and a condition is always
+  true or false. `keep if y > 5` now keeps the rows where `y` is missing,
+  `regress ... if y > 5` uses them, `replace w = 1 if y > 5` changes them and no
+  longer erases `w` where `y` is missing, and `generate d = y > 5` gives 1
+  there. In 0.3.1 only `count` did so, and the report was marked `complete`.
+  **Convert files again that have a condition on a variable with missing
+  values.** 84 conditions in up to 12 commands (675 combinations) were compared
+  with Stata 19 and give the same rows.
+* **`missing()` and `mi()` count an empty text as missing**, also in rows that
+  `set obs` added: after `set obs 4` on two rows, `count if missing(s)` gives 2
+  (it gave 0). They take several variables (`missing(y, s)`).
+* `inrange()` with a missing value gives 0, and a missing bound is no bound.
+  `cond()` inside another expression, and with a fourth argument, works.
+* `!d == 1` is read as `(!d) == 1`, as in Stata, and `~` as another sign for
+  `!`. `inlist()` with variables in the list (`inlist(1, a, b)`) compares
+  within each row; it compared with all values of the columns.
+* `in -3/l` selects the last three rows; it selected all of them.
+* `egen tag()` gives 0 to a missing value, and `strlen()` of a missing text is 0.
+* **`replace y = y[_n-1] if missing(y)`** is listed as approximated. Stata works
+  row by row and fills a whole run of missing values; the R code fills one row.
+* `if` together with `in` selects the rows that meet both, also when the
+  condition contains "or". A condition on one observation (`if y[1] == 1`)
+  holds for every row; it used to write the value of the first row into the
+  whole column. `y<.` without spaces is read as a missing value.
+* `generate a = "x" if ...` gives an empty text, not a missing value, in the
+  other rows.
+* A comparison inside `egen` (`egen n = total(y > 5)`) counts a missing value as
+  Stata does.
+* **`expand`** had four faults. A count that is missing, zero or negative
+  deleted the row; Stata keeps it once. A count such as 2.7 was cut to 2; Stata
+  rounds it to 3. Of an expression (`expand n - 1`) only the first word was
+  read, so `n` was used. The copies stood beside their row; Stata puts them
+  after the last row, which matters for a later `_n`.
+* **`regress ... if y < r(mean)`** is listed as approximated, as are `anova`,
+  `mixed` and `glm` with `r()` in the condition. Stata replaces `r()` before it reads the condition of
+  these commands and can then compare with a missing value, which selects other
+  rows than the number would. The R code uses the number. For `regress` the
+  condition used to fail in R.
+
+## Known limits
+
+* Extended missing values (`.a` to `.z`) are not told apart from `.`; a
+  comparison with one is listed as approximated.
+* `max(a, b)` and `min(a, b)` give a missing value in R when one of them is
+  missing; Stata ignores the missing one. Listed as approximated.
+* After `generate b = a if ...` with a text variable `a`, the other rows of `b` are
+  missing in R and empty in Stata; `if a != b` then selects them in R only.
+* A comparison of two comparisons without brackets (`y > 4 == 1`) is no valid R
+  code: the report shows an error at that command.
+
 # stata2rmarkdown 0.3.1
 
 ## Changes that alter a result
@@ -17,7 +72,7 @@
   includes the rows where `y` is missing. 68 conditions and ranges were compared with
   Stata 19 and give the same number. A `count` whose condition or range cannot
   be translated is listed as not converted and leaves no `r(N)`. **Other
-  commands with `if` do not follow this rule yet; see "Known limits".**
+  commands with `if` follow this rule from 0.3.2 on.**
 * **A later command no longer gets an older `r()`, `e()` or model without a
   word, for the commands that were checked.** When the command that sets `r()`
   in Stata has no such value in the R code (`tabulate`, `centile`, `ttest`, a
@@ -73,13 +128,8 @@ These are listed as not converted, so a file that was `complete` can now end as
 
 ## Known limits
 
-* **Missing values in `if`.** In Stata a missing value is larger than any
-  number: `keep if y > 5` keeps the rows where `y` is missing, and
-  `regress ... if y > 5` uses them. The R code for every command other than
-  `count` leaves these rows out, as earlier versions did, and
-  `generate d = y > 5` gives a missing value where Stata gives 1. When a
-  variable in a condition has missing values, write `& !missing(y)` in the .do
-  file if they should be left out, and check the number of rows if not.
+* **Missing values in `if`** (fixed in 0.3.2). The R code for every command
+  other than `count` leaves out the rows where the variable is missing.
 * A .do file without `set obs` and without a data file keeps the earlier
   layout: every data command runs before every analysis. Where that changes
   the order of the .do file, the report marks it as approximated.

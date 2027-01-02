@@ -144,9 +144,9 @@ test_that("expand duplicates each row by the count expression", {
   p <- parse_single_stata_command("expand games")
   expect_equal(p$command_type, "expand")
   r <- convert_stata_to_r(p, NULL)
-  expect_match(r$r_code, "rep(seq_len(nrow(data)), times = .expand_n)", fixed = TRUE)
+  expect_match(r$r_code, "rep(seq_len(nrow(data)), times = .expand_n - 1)", fixed = TRUE)
   # The count expr is evaluated in the data's column scope.
-  expect_match(r$r_code, "with(data, pmax(as.integer(trunc(games)), 0L))", fixed = TRUE)
+  expect_match(r$r_code, "dplyr::mutate(data, .expand_n = pmax(floor((games) + 0.5), 1, na.rm = TRUE))", fixed = TRUE)
   expect_silent(parse(text = r$r_code))
 })
 
@@ -154,9 +154,10 @@ test_that("expand runs and produces the right number of rows", {
   data <- data.frame(id = 1:3, cnt = c(2, 0, 3))
   r <- convert_stata_to_r(parse_single_stata_command("expand cnt"), NULL)
   eval(parse(text = r$r_code))
-  # 2 + 0 + 3 = 5 rows; the cnt==0 row is dropped (Stata semantics).
-  expect_equal(nrow(data), 5L)
-  expect_equal(sort(data$id), c(1L, 1L, 3L, 3L, 3L))
+  # 2 + 1 + 3 = 6 rows: Stata 19 keeps the row with cnt==0 once ("zero
+  # count ignored; observation not deleted"). The test said it is dropped.
+  expect_equal(nrow(data), 6L)
+  expect_equal(sort(data$id), c(1L, 1L, 2L, 3L, 3L, 3L))
 })
 
 test_that("logit converts to glm with binomial", {

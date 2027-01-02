@@ -113,8 +113,6 @@
        why = "max()/min(): Stata ignores missing arguments; the R code returns missing when any argument is missing"),
   list(rx = "\\bsum\\s*\\(", types = c("gen", "replace"),
        why = "sum() in generate/replace is a running sum in Stata; the R code computes one total for all rows"),
-  list(rx = "(<=|>=|<|>)\\s*\\.(?![0-9A-Za-z_])", types = NULL, not = "count_cmd",   # .s2r_missing_as_large()
-       why = "ordered comparison with missing (.): Stata treats missing as larger than every number; the R comparison gives missing, so the condition selects no rows"),
   list(rx = "(==|!=|~=|<=|>=|<|>)\\s*\\.[a-z](?![0-9A-Za-z_.(])", types = NULL,
        why = "extended missing value (.a to .z): R has one missing value; the comparison is not translated"),
   list(rx = "\\btd\\s*\\(", types = NULL,
@@ -131,13 +129,16 @@
        why = "recode with several variables: only the first variable is recoded"),
   list(rx = "^\\s*su(m(m(a(r(i(z(e)?)?)?)?)?)?)?\\b[^,]*,(.*\\s)?d(e(t(a(i(l)?)?)?)?)?(\\s|$)", types = NULL,
        why = "summarize, detail: percentiles are computed with R's default definition, which differs from Stata's in small samples"),
+  # Measured in Stata 19 (2027-01-02): `replace y = y[_n-1] if missing(y)` fills a run of missing values.
+  list(rx = "\\breplace\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=.*(?<![A-Za-z0-9_.])\\1\\[\\s*(?!_n\\s*(\\+|\\])|_N\\s*\\])", types = "replace",
+       why = "replace that reads an earlier row of the variable it changes: Stata works row by row and reads the new value there; the R code reads the old value, so a run of missing values is filled one step only"),
+  # Measured in Stata 19 (2027-01-02): `regress y x if z < r(mean)` uses every row with a z.
+  list(rx = "\\bif\\b.*(?<![A-Za-z0-9_.])r\\(",
+       types = c("regress", "anova", "mixed", "glm"),
+       why = "r() in the if condition: this Stata command replaces r() before it reads the condition, so Stata may compare with a missing value there; the R code uses the number. Check which rows your Stata output used"),
   # Added after the cross-model review of 2026-12-22 (read from the converters).
   list(rx = "\\blength\\s*\\(", types = NULL,
        why = "length(): Stata gives the number of characters of a text; the R code calls R's length(), which gives the number of values"),
-  list(rx = "\\binrange\\s*\\(", types = c("gen", "replace", "egen"),
-       why = "inrange(): for a missing value Stata gives 0; the R comparison gives missing"),
-  list(rx = "\\binrange\\s*\\([^()]*,\\s*\\.\\s*[,)]", types = NULL,
-       why = "inrange() with a missing bound (.): Stata reads it as no bound; the R comparison with missing selects no rows"),
   list(rx = "^\\s*egen\\b[^=]*=\\s*rank\\s*\\(", types = NULL,
        why = "egen rank(): Stata gives a missing rank to a missing value; the R code ranks missing values last"),
   list(rx = "^\\s*egen\\b[^=]*=\\s*(pctile|iqr)\\s*\\(", types = NULL,
@@ -190,7 +191,7 @@
   txt <- gsub('"[^"]*"', '""', txt)            # text inside quotes is data, not code
   txt <- .s2r_strip_prefixes(txt)
   hit <- vapply(.S2R_INEXACT, function(r) {
-    (is.null(r$types) || ct %in% r$types) && !ct %in% r$not && grepl(r$rx, txt, perl = TRUE)
+    (is.null(r$types) || ct %in% r$types) && grepl(r$rx, txt, perl = TRUE)
   }, logical(1))
   vapply(.S2R_INEXACT[hit], function(r) r$why, character(1))
 }

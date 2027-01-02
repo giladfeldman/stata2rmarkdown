@@ -661,7 +661,7 @@ wrap_with_qualifiers <- function(r_code, parsed, data_var = "data") {
       # For in-qualifier, we filter by row number
       in_expr <- paste0("row_number() %in% (", r_in, ")")
       if (!is.null(subset_expr)) {
-        subset_expr <- paste0(subset_expr, " & ", in_expr)
+        subset_expr <- paste0("(", subset_expr, ") & ", in_expr)
       } else {
         subset_expr <- in_expr
       }
@@ -833,7 +833,7 @@ convert_gen <- function(parsed, dta_info) {
     ))
   }
 
-  r_expr <- convert_stata_expr(expression)
+  r_expr <- convert_stata_value(expression)
 
   # A `bysort G: gen v = ...` prefix makes Stata's within-observation functions
   # group-relative: `_n` (-> row_number()) counts 1..N WITHIN each group and `_N`
@@ -849,8 +849,12 @@ convert_gen <- function(parsed, dta_info) {
   }
 
   if (!is.null(parsed$if_qualifier)) {
-    r_if <- convert_if_qualifier(parsed$if_qualifier)
-    r_code <- glue::glue('data <- data %>% {grp_open}mutate({target} = ifelse({r_if}, {r_expr}, NA)){grp_close}')
+    r_if <- convert_if_qualifier(parsed$if_qualifier, each_row = TRUE)
+    # the other rows are missing: for a text that is the empty text
+    other <- if (.s2r_is_text(r_expr)) '""' else "NA"
+    # a row where the condition is NA is one of them
+    if (other != "NA") r_if <- convert_if_qualifier(parsed$if_qualifier, strict = TRUE)
+    r_code <- glue::glue('data <- data %>% {grp_open}mutate({target} = ifelse({r_if}, {r_expr}, {other})){grp_close}')
   } else {
     r_code <- glue::glue('data <- data %>% {grp_open}mutate({target} = {r_expr}){grp_close}')
   }
@@ -872,7 +876,7 @@ convert_replace <- function(parsed, dta_info) {
       variables = parsed$variables
     ))
   }
-  r_expr <- convert_stata_expr(expression)
+  r_expr <- convert_stata_value(expression)
 
   # As in convert_gen: a `bysort G: replace ...` prefix makes `_n`/`_N`
   # group-relative, so wrap in group_by()/ungroup() when present.
@@ -884,7 +888,7 @@ convert_replace <- function(parsed, dta_info) {
   }
 
   if (!is.null(parsed$if_qualifier)) {
-    r_if <- convert_if_qualifier(parsed$if_qualifier)
+    r_if <- convert_if_qualifier(parsed$if_qualifier, strict = TRUE)   # with NA, ifelse() would erase the old value
     r_code <- glue::glue('data <- data %>% {grp_open}mutate({target} = ifelse({r_if}, {r_expr}, {target})){grp_close}')
   } else {
     r_code <- glue::glue('data <- data %>% {grp_open}mutate({target} = {r_expr}){grp_close}')
@@ -903,7 +907,8 @@ convert_drop <- function(parsed, dta_info) {
 
   if (!is.null(parsed$if_qualifier)) {
     # drop if condition -> filter out rows
-    r_if <- convert_if_qualifier(parsed$if_qualifier)
+    # with NA, filter() would drop the row
+    r_if <- convert_if_qualifier(parsed$if_qualifier, strict = TRUE, each_row = FALSE)
     r_code <- glue::glue('data <- data %>% filter(!({r_if}))')
   } else if (length(vars) > 0) {
     # drop varlist -> remove columns. Translate `*`/`?` wildcards (e.g.
@@ -1144,6 +1149,10 @@ convert_egen <- function(parsed, dta_info) {
   }
   rowwise_across_arg <- if (has_wildcard) tidysel_expr else paste0("c(", paste(source_vars, collapse = ", "), ")")
 
+  # `egen n = total(y > 5)` takes an expression: its comparisons follow Stata
+  if (func %in% c("mean", "sd", "sum", "count", "min", "max", "median", "total", "rank", "std", "iqr", "pctile") &&
+      grepl("[<>=!~&|]|\\b(missing|mi|inrange|inlist|cond)\\s*\\(", args)) args <- convert_stata_value(args)
+
   # Map egen functions to dplyr
   r_expr <- switch(func,
     "mean"     = paste0("mean(", args, ", na.rm = TRUE)"),
@@ -1155,7 +1164,9 @@ convert_egen <- function(parsed, dta_info) {
     "median"   = paste0("median(", args, ", na.rm = TRUE)"),
     "total"    = paste0("sum(", args, ", na.rm = TRUE)"),
     "group"    = paste0("as.integer(interaction(", args, "))"),
-    "tag"      = paste0("!duplicated(interaction(", args, "))"),
+    # a row with a missing value (also the empty text) gets 0
+    "tag"      = paste0("!duplicated(interaction(", paste(source_vars, collapse = ", "), "))",
+                        paste0(" & !is.na(", source_vars, ") & !", source_vars, ' %in% ""', collapse = "")),
     "rank"     = paste0("rank(", args, ", ties.method = 'average')"),
     "rowmean"  = paste0("rowMeans(across(", rowwise_across_arg, "), na.rm = TRUE)"),
     "rowtotal" = paste0("rowSums(across(", rowwise_across_arg, "), na.rm = TRUE)"),
@@ -1566,63 +1577,11 @@ convert_count_cmd <- function(parsed, dta_info) {
     cond <- paste0("dplyr::row_number() >= ", row[1], ", dplyr::row_number() <= ", row[2])
   }
   if (nzchar(if_text)) {
-    r_if <- .s2r_missing_as_large(convert_if_qualifier(gsub("\\bmi\\(", "missing(", if_text, perl = TRUE)))
+    r_if <- .s2r_condition(if_text)
     if (is.null(r_if)) return(NULL)
     cond <- c(cond, r_if)
   }
   if (is.null(cond)) "nrow(data)" else paste0("nrow(dplyr::filter(data, ", paste(cond, collapse = ", "), "))")
-}
-
-#' Give an R condition Stata's treatment of missing values
-#'
-#' In Stata a missing value is larger than every number, two missing values are
-#' equal, and a condition is always true or false (a missing value counts as
-#' true). In R a comparison with NA is NA. Every comparison is written so that
-#' it gives TRUE or FALSE. Extended missing values (.a to .z) are not told apart.
-#' @return The condition as text, or NULL when it cannot be read.
-#' @noRd
-.s2r_missing_as_large <- function(cond) {
-  ex <- tryCatch(parse(text = cond, keep.source = FALSE), error = function(e) NULL)
-  if (length(ex) != 1L) return(NULL)
-  never_na <- function(e) is.numeric(e) || is.character(e) || is.logical(e) && !is.na(e)
-  is_na <- function(e) length(e) == 1L && is.atomic(e) && is.na(e)
-  paren <- function(e) call("(", e)
-  value <- function(e) {       # a comparison inside a value is 0 or 1
-    if (!is.call(e)) return(e)
-    if (is.symbol(e[[1]]) && as.character(e[[1]]) %in% c("<", "<=", ">", ">=", "==", "!=", "&", "|", "!")) return(truth(e))
-    for (k in seq_along(e)[-1L]) if (!identical(e[[k]], quote(expr = ))) e[[k]] <- value(e[[k]])
-    e
-  }
-  truth <- function(e) {
-    f <- if (is.call(e) && is.symbol(e[[1]])) as.character(e[[1]]) else ""
-    if (f == "(") return(call("(", truth(e[[2]])))
-    if (f %in% c("&", "|")) return(call(f, truth(e[[2]]), truth(e[[3]])))
-    if (f == "!") return(call("!", paren(truth(e[[2]]))))
-    if (f %in% c("is.na", "%in%")) return(e)
-    if (!f %in% c("<", "<=", ">", ">=", "==", "!=")) {
-      if (is.logical(e) && !is.na(e)) return(e)
-      return(paren(call("|", call("!=", value(e), 0), call("is.na", value(e)))))
-    }
-    a <- value(e[[2]]); b <- value(e[[3]])
-    a_na <- if (is_na(a)) TRUE else if (never_na(a)) FALSE else call("is.na", a)
-    b_na <- if (is_na(b)) TRUE else if (never_na(b)) FALSE else call("is.na", b)
-    both <- function(x, y) if (isFALSE(x) || isFALSE(y)) FALSE else if (isTRUE(x)) y else if (isTRUE(y)) x else call("&", x, y)
-    either <- function(x, y) if (isTRUE(x) || isTRUE(y)) TRUE else if (isFALSE(x)) y else if (isFALSE(y)) x else call("|", x, y)
-    not <- function(x) if (is.logical(x)) !x else call("!", x)
-    known <- if (is_na(a) || is_na(b)) FALSE else
-      Reduce(both, list(call(f, a, b), not(a_na), not(b_na)))      # both values are there
-    out <- switch(f,
-      "==" = either(known, both(a_na, b_na)),
-      "!=" = either(known, either(both(a_na, not(b_na)), both(not(a_na), b_na))),
-      ">"  = either(known, both(a_na, not(b_na))),
-      "<"  = either(known, both(not(a_na), b_na)),
-      ">=" = either(known, a_na),
-      "<=" = either(known, b_na))
-    if (is.call(out)) paren(out) else out
-  }
-  out <- truth(ex[[1]])
-  if (is.call(out) && identical(out[[1]], as.symbol("("))) out <- out[[2]]
-  paste(trimws(deparse(out, width.cutoff = 500L)), collapse = " ")
 }
 
 convert_contract <- function(parsed, dta_info) {
@@ -1644,30 +1603,28 @@ convert_contract <- function(parsed, dta_info) {
 #' (per-row) value of `exp` — so `expand games` turns one player-referee row into
 #' `games` identical rows (the dyad-game level a later model runs on; e.g. round-3
 #' "CSI data Reanalysis" needs this to reach the 371,813-obs logistic). Stata:
-#' when exp <= 0 or missing the observation is DROPPED; a non-integer exp is
-#' truncated. R: repeat row indices by pmax(floor(n), 0). Honours an `if`
-#' qualifier (rows failing the condition keep exactly one copy, as in Stata).
+#' when exp < 1 or missing the observation is KEPT once (Stata 19: "missing count
+#' ignored; observation not deleted"); a non-integer exp is rounded, a half up
+#' (2.5 gives 3). The copies come after the last row. Honours an `if` qualifier
+#' (rows failing the condition keep exactly one copy, as in Stata).
 #' @noRd
 convert_expand <- function(parsed, dta_info) {
-  vars <- parsed$variables$all
-  expr <- if (length(vars) >= 1) vars[[1]] else parsed$body
-  n_expr <- convert_stata_expr(as.character(expr))
+  # the whole expression: `expand w - 3`, `expand = w`
+  expr <- sub("^\\s*=\\s*", "", sub("^\\s*expand\\b", "", parsed$body, perl = TRUE), perl = TRUE)
+  n_expr <- convert_stata_value(trimws(expr))
   if_qual <- parsed$if_qualifier
-  # Per-row copy count. Truncate toward zero and clamp missing/negatives to 0
-  # (Stata drops those rows). With an `if`, rows not matching stay as 1 copy.
-  # The count/if expressions reference bare column names, so evaluate them inside
-  # with(data, ...) rather than the global env (otherwise `expand games` fails
-  # with "object 'games' not found").
+  # Per-row copy count, at least 1. With an `if`, rows not matching stay as 1 copy.
+  # The count/if expressions reference bare column names (and `_n`, `_N`), so
+  # evaluate them on the data rather than in the global env.
   count_expr <- if (!is.null(if_qual)) {
-    r_if <- convert_if_qualifier(if_qual)
-    glue::glue('ifelse({r_if}, pmax(as.integer(trunc({n_expr})), 0L), 1L)')
+    r_if <- convert_if_qualifier(if_qual, strict = TRUE)
+    glue::glue('ifelse({r_if}, pmax(floor(({n_expr}) + 0.5), 1, na.rm = TRUE), 1)')
   } else {
-    glue::glue('pmax(as.integer(trunc({n_expr})), 0L)')
+    glue::glue('pmax(floor(({n_expr}) + 0.5), 1, na.rm = TRUE)')
   }
   r_code <- glue::glue(paste0(
-    '.expand_n <- with(data, {count_expr})\n',
-    '.expand_n[is.na(.expand_n)] <- 0L\n',
-    'data <- data[rep(seq_len(nrow(data)), times = .expand_n), , drop = FALSE]\n',
+    '.expand_n <- dplyr::mutate(data, .expand_n = {count_expr})$.expand_n\n',
+    'data <- data[c(seq_len(nrow(data)), rep(seq_len(nrow(data)), times = .expand_n - 1)), , drop = FALSE]\n',
     'rownames(data) <- NULL'
   ))
   list(r_code = r_code, packages = character(),
@@ -1908,7 +1865,10 @@ convert_regress <- function(parsed, dta_info) {
   subset_expr <- NULL
   if (!is.null(parsed$if_qualifier)) {
     r_if <- convert_if_qualifier(parsed$if_qualifier)
-    if (!is.null(r_if)) {
+    # feols() reads `subset` from the columns only; `_n` or r(mean) needs filter()
+    if (!is.null(r_if) && .s2r_needs_filter(r_if)) {
+      args <- sub("data = data", paste0("data = dplyr::filter(data, ", r_if, ")"), args, fixed = TRUE)
+    } else if (!is.null(r_if)) {
       args <- paste0(args, ',\n  subset = ~(', r_if, ')')
     }
   }
@@ -2397,7 +2357,7 @@ convert_display <- function(parsed, dta_info) {
   # falls through this loop unchanged.
   exprs <- .split_display_exprs(body)
   r_exprs <- Filter(nzchar, vapply(exprs, function(e) {
-    ce <- convert_stata_expr(e)
+    ce <- convert_stata_value(e)
     if (is.null(ce)) "" else ce
   }, character(1)))
   if (length(r_exprs) == 0) return(NULL)
@@ -2684,7 +2644,7 @@ convert_tabstat <- function(parsed, dta_info) {
     r_in <- convert_in_qualifier(in_qual)
     if (!is.null(r_in) && nzchar(r_in)) {
       in_expr <- paste0("dplyr::row_number() %in% (", r_in, ")")
-      subset_expr <- if (is.null(subset_expr)) in_expr else paste0(subset_expr, " & ", in_expr)
+      subset_expr <- if (is.null(subset_expr)) in_expr else paste0("(", subset_expr, ") & ", in_expr)
     }
   }
   if (is.null(subset_expr)) return("data")

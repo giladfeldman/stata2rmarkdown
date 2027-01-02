@@ -279,7 +279,7 @@ convert_stata_expr <- function(expr, glue_fragments = TRUE) {
   expr <- gsub(paste0(.miss_lhs, "\\s*(?:!=|~=)\\s*\\.(?![0-9A-Za-z_])"), "!is.na(\\1)", expr, perl = TRUE)
   # Stata . = NA — only match standalone dot (not inside function names like is.na)
   # Match . preceded by space/operator/paren/start and followed by space/operator/paren/end
-  expr <- gsub("(?<=[\\s,=(])\\.$|(?<=[\\s,=(])\\.(?=[\\s,)&|!<>+\\-*/])", "NA", expr, perl = TRUE)
+  expr <- gsub("(?<=[\\s,=(<>])\\.$|(?<=[\\s,=(<>])\\.(?=[\\s,)&|!<>+\\-*/])", "NA", expr, perl = TRUE)
   # Also handle . at the very start or as the entire expression
   if (trimws(expr) == ".") expr <- "NA"
 
@@ -305,6 +305,7 @@ convert_stata_expr <- function(expr, glue_fragments = TRUE) {
   # --- Operators ---
   # Must be careful with order: ~= before = replacement
   expr <- gsub("~=", "!=", expr, fixed = TRUE)
+  expr <- gsub("~", "!", expr, fixed = TRUE)            # the other sign for "not"
   # Single = to == (but not inside already == or <=, >=, !=)
   expr <- gsub("(?<![<>=!])=(?!=)", "==", expr, perl = TRUE)
   # Logical operators (case-insensitive)
@@ -326,17 +327,237 @@ convert_stata_expr <- function(expr, glue_fragments = TRUE) {
   expr
 }
 
-#' Convert a Stata if-qualifier expression to an R filter expression
+#' Convert a Stata if-qualifier expression to an R condition
 #'
+#' In Stata a missing value is larger than every number, two missing values are
+#' equal, and a condition is always true or false. The R condition selects the
+#' same rows.
 #' @param if_expr The condition after 'if' in Stata (without the 'if' keyword)
-#' @return R expression string suitable for dplyr::filter() or subsetting
+#' @param strict FALSE where R treats NA as "not selected" (`filter()`, `subset`):
+#'   `y == 1` is then left as it is. TRUE where NA would do harm (inside `!`, as
+#'   the test of `ifelse()`): the R condition is never NA.
+#' @param each_row TRUE where the condition must have one value per row (`ifelse()`).
+#' @return The R condition as text. A condition that cannot be read as R is
+#'   returned as converted, without these rules.
 #' @noRd
-convert_if_qualifier <- function(if_expr) {
+convert_if_qualifier <- function(if_expr, strict = FALSE, each_row = strict) {
   if (is.null(if_expr) || nchar(trimws(if_expr)) == 0) return(NULL)
   # glue_fragments=FALSE: Stata does NOT glue name fragments in `if`
   # qualifiers (`... if cd_ed_ con _1 == 3` -> invalid 'con', r(198); verified
   # real Stata 19, 2026-08-05). Gluing here would compute where Stata errors.
-  convert_stata_expr(if_expr, glue_fragments = FALSE)
+  .s2r_condition(if_expr, strict, each_row) %||% convert_stata_expr(if_expr, glue_fragments = FALSE)
+}
+
+#' The same, or NULL when the condition cannot be read
+#' @noRd
+.s2r_condition <- function(if_expr, strict = FALSE, each_row = FALSE) {
+  .s2r_stata_logic(if_expr, if (strict) "strict" else "filter", glue_fragments = FALSE, each_row = each_row)
+}
+
+#' Convert a Stata expression that gives a value (`generate`, `replace`, `display`)
+#'
+#' A comparison has the value 1 or 0 in Stata, also when a variable is missing.
+#' @noRd
+convert_stata_value <- function(expr) {
+  .s2r_stata_logic(expr, "value") %||% convert_stata_expr(expr)
+}
+
+#' Convert an expression and give its comparisons Stata's treatment of missing values
+#'
+#' Extended missing values (.a to .z) are not told apart.
+#' @param as "filter" (NA counts as false), "strict" (never NA) or "value".
+#' @return R code, or NULL when the converted text is not valid R.
+#' @noRd
+.s2r_stata_logic <- function(txt, as, glue_fragments = TRUE, each_row = FALSE) {
+  # These functions are kept as calls until the whole expression has been read.
+  not_in_text <- '"[^"]*"(*SKIP)(*F)|(?<![A-Za-z0-9_.])'
+  txt2 <- gsub(paste0(not_in_text, "(?:missing|mi)\\s*\\("), "S2R_missing(", txt, perl = TRUE)
+  txt2 <- gsub(paste0(not_in_text, "inrange\\s*\\("), "S2R_inrange(", txt2, perl = TRUE)
+  txt2 <- gsub(paste0(not_in_text, "inlist\\s*\\("), "S2R_inlist(", txt2, perl = TRUE)
+  txt2 <- gsub(paste0(not_in_text, "cond\\s*\\("), "S2R_cond(", txt2, perl = TRUE)
+  code <- convert_stata_expr(txt2, glue_fragments = glue_fragments)
+  ex <- tryCatch(parse(text = code, keep.source = FALSE), error = function(e) NULL)
+  if (length(ex) != 1L) return(NULL)
+  ex <- ex[[1]]
+  read <- .s2r_not_first(ex)
+  out <- if (as == "value") .s2r_as_number(read) else .s2r_truth(read, strict = as == "strict")
+  if (each_row) out <- .s2r_each_row(.s2r_unparen(out))
+  if (identical(out, ex)) return(code)             # nothing to add: keep the text as it was
+  out <- .s2r_unparen(out)
+  paste(trimws(deparse(out, width.cutoff = 500L)), collapse = " ")
+}
+
+.s2r_fun <- function(e) if (is.call(e) && is.symbol(e[[1]])) as.character(e[[1]]) else ""
+.s2r_unparen <- function(e) { while (.s2r_fun(e) == "(") e <- e[[2]]; e }
+.s2r_paren <- function(e) if (is.call(e) && .s2r_fun(e) %in% c("&", "|", "<", "<=", ">", ">=", "==", "!=", "%in%")) call("(", e) else e
+.s2r_or <- function(x, y) if (isTRUE(x) || isTRUE(y)) TRUE else if (isFALSE(x)) y else if (isFALSE(y)) x else call("|", x, y)
+.s2r_and <- function(x, y) if (isFALSE(x) || isFALSE(y)) FALSE else if (isTRUE(x)) y else if (isTRUE(y)) x else call("&", x, y)
+.s2r_not <- function(x) if (is.logical(x)) !x else call("!", .s2r_paren(x))
+.S2R_COMPARE <- c("<", "<=", ">", ">=", "==", "!=")
+.S2R_TRUE_FALSE <- c(.S2R_COMPARE, "&", "|", "!", "is.na", "%in%", "S2R_missing", "S2R_inrange", "S2R_inlist")
+
+#' Stata applies `!` before every other operator, R after the comparisons:
+#' `!d == 1` is `(!d) == 1` in Stata and `!(d == 1)` in R.
+#' @noRd
+.s2r_not_first <- function(e) {
+  if (!is.call(e)) return(e)
+  for (k in seq_along(e)[-1L]) if (!identical(e[[k]], quote(expr = ))) e[[k]] <- .s2r_not_first(e[[k]])
+  x <- if (.s2r_fun(e) == "!") e[[2]]
+  if (length(x) == 3L && .s2r_fun(x) %in% c(.S2R_COMPARE, "+", "-", "*", "/", "^")) {
+    first <- .s2r_not_first(call("!", x[[2]]))
+    x[[2]] <- if (.s2r_fun(first) == "!") call("(", first) else first
+    return(x)
+  }
+  e
+}
+
+#' Is this value missing? TRUE, FALSE or an R condition
+#' @noRd
+.s2r_is_na <- function(e) {
+  e <- .s2r_unparen(e)
+  if (length(e) == 1L && is.atomic(e)) return(is.na(e))
+  if (.s2r_fun(e) %in% c("row_number", "n", .S2R_TRUE_FALSE)) return(FALSE)
+  if (is.call(e) && identical(e[[1]], quote(dplyr::coalesce))) return(FALSE)
+  call("is.na", e)
+}
+
+#' A value: each comparison inside it gives TRUE or FALSE, never NA
+#' @noRd
+.s2r_value <- function(e) {
+  f <- .s2r_fun(e)
+  if (!is.call(e)) return(e)
+  if (f == "S2R_cond") return(.s2r_cond(e))
+  if (f %in% .S2R_TRUE_FALSE) return(.s2r_truth(e, strict = TRUE))
+  if (f == "(") return(call("(", .s2r_unparen(.s2r_value(e[[2]]))))
+  for (k in seq_along(e)[-1L]) if (!identical(e[[k]], quote(expr = ))) {
+    e[[k]] <- .s2r_value(e[[k]])
+  }
+  # a missing text is the empty text, of length 0
+  if (f == "nchar" && length(e) == 2L) return(as.call(list(quote(dplyr::coalesce), call("nchar", call("as.character", e[[2]])), 0L)))
+  e
+}
+
+#' Stata's cond(x, a, b) and cond(x, a, b, c), where c is the value for a missing x
+#' @noRd
+.s2r_cond <- function(e) {
+  if (!length(e) %in% 4:5) { e[[1]] <- as.symbol("cond"); return(e) }
+  value <- lapply(as.list(e)[-(1:2)], .s2r_as_number)
+  out <- call("ifelse", .s2r_each_row(.s2r_unparen(.s2r_truth(e[[2]], strict = TRUE))), value[[1]], value[[2]])
+  if (length(value) == 2L) return(out)
+  na <- .s2r_is_na(.s2r_value(e[[2]]))
+  if (isFALSE(na)) out else if (isTRUE(na)) value[[3]] else call("ifelse", na, value[[3]], out)
+}
+
+#' `ifelse()` gives as many values as its condition has, so a condition that can
+#' be one value for the whole data (`_N > 5`, `r(N) > 5`, `1`, `y[1] == 2`) is
+#' repeated per row. `rep_len()` leaves a condition that has one per row as it is.
+#' @noRd
+.s2r_each_row <- function(cond) {
+  if (.s2r_one_value(cond) || "[" %in% all.names(cond)) call("rep_len", cond, quote(dplyr::n())) else cond
+}
+
+#' Is this R expression (text) a literal text, or an ifelse() of two of them?
+#' @noRd
+.s2r_is_text <- function(code) {
+  ex <- tryCatch(parse(text = code, keep.source = FALSE), error = function(e) NULL)
+  is_text <- function(e) {
+    e <- .s2r_unparen(e)
+    is.character(e) || .s2r_fun(e) == "ifelse" && length(e) == 4L && is_text(e[[3]]) && is_text(e[[4]])
+  }
+  length(ex) == 1L && is_text(ex[[1]])
+}
+
+.s2r_one_value <- function(cond) {
+  columns <- setdiff(grep("^\\.r_", all.vars(cond), value = TRUE, invert = TRUE), c("pi", "T", "F"))
+  length(columns) == 0L && !"row_number" %in% all.names(cond)
+}
+
+#' Does this R condition (text) need a dplyr verb to be evaluated?
+#' @noRd
+.s2r_needs_filter <- function(r_if) {
+  ex <- tryCatch(parse(text = r_if, keep.source = FALSE), error = function(e) NULL)
+  length(ex) == 1L && (.s2r_one_value(ex[[1]]) || any(c("row_number", "n") %in% all.names(ex[[1]])) ||
+                         any(grepl("^\\.r_", all.vars(ex[[1]]))))
+}
+
+#' A value where a comparison must become the number 1 or 0
+#' @noRd
+.s2r_as_number <- function(e) {
+  if (.s2r_fun(.s2r_unparen(e)) %in% .S2R_TRUE_FALSE) return(call("as.numeric", .s2r_unparen(.s2r_truth(.s2r_unparen(e), strict = TRUE))))
+  .s2r_value(e)
+}
+
+#' A condition, as Stata decides it
+#' @noRd
+.s2r_truth <- function(e, strict) {
+  f <- .s2r_fun(e)
+  if (f == "(") return(call("(", .s2r_unparen(.s2r_truth(e[[2]], strict))))
+  if (f %in% c("&", "|")) {
+    a <- .s2r_truth(e[[2]], strict); b <- .s2r_truth(e[[3]], strict)
+    if (!identical(a, e[[2]])) a <- .s2r_paren(a)
+    if (!identical(b, e[[3]])) b <- .s2r_paren(b)
+    return(call(f, a, b))
+  }
+  if (f == "!") {
+    a <- .s2r_truth(e[[2]], strict = TRUE)
+    return(call("!", if (identical(a, e[[2]])) a else .s2r_paren(a)))
+  }
+  if (f == "is.na") return(e)
+  if (f == "S2R_missing") {       # an empty text is missing too
+    each <- lapply(as.list(e)[-1L], function(x) {
+      x <- .s2r_value(x)
+      if (is.symbol(x)) call("|", call("is.na", x), call("%in%", x, "")) else .s2r_is_na(x)
+    })
+    return(Reduce(.s2r_or, each))
+  }
+  if (f == "S2R_inrange" && length(e) == 4L) {   # a missing bound is no bound
+    x <- .s2r_value(e[[2]]); lo <- .s2r_value(e[[3]]); hi <- .s2r_value(e[[4]])
+    side <- function(op, bound) {
+      na <- .s2r_is_na(bound)
+      if (isTRUE(na)) TRUE else if (isFALSE(na)) call(op, x, bound) else call("(", .s2r_or(call(op, x, bound), na))
+    }
+    both <- .s2r_and(side(">=", lo), side("<=", hi))
+    simple <- isFALSE(.s2r_is_na(lo)) && isFALSE(.s2r_is_na(hi))
+    return(if (strict || !simple) .s2r_and(both, .s2r_not(.s2r_is_na(x))) else both)
+  }
+  if (f == "S2R_inlist") {        # true where the value equals one of the others, in the same row
+    if (length(e) < 3L) { e[[1]] <- as.symbol("inlist"); return(e) }
+    others <- as.list(e)[-(1:2)]
+    if (length(all.vars(as.call(c(quote(c), others)))) || !length(all.vars(e[[2]]))) {
+      return(call("(", Reduce(.s2r_or, lapply(others, function(v) .s2r_truth(call("==", e[[2]], v), strict)))))
+    }
+    return(.s2r_truth(call("%in%", .s2r_value(e[[2]]), as.call(c(quote(c), others))), strict))
+  }
+  if (f == "%in%") {
+    if (.s2r_fun(e[[3]]) == "c" && any(vapply(as.list(e[[3]])[-1L], identical, NA, ""))) return(.s2r_or(e, .s2r_is_na(e[[2]])))
+    return(e)
+  }
+  if (!f %in% .S2R_COMPARE) {     # a number is true unless it is 0; missing is true
+    if (is.logical(e) && !is.na(e)) return(e)
+    x <- .s2r_value(e); na <- .s2r_is_na(x)
+    return(if (isTRUE(na)) TRUE else call("(", .s2r_or(call("!=", x, 0), na)))
+  }
+  a <- .s2r_value(e[[2]]); b <- .s2r_value(e[[3]])
+  if (is.character(a) || is.character(b)) {      # in text, missing is the empty text
+    other <- if (is.character(b)) a else b
+    na <- .s2r_is_na(other)
+    if (is.character(other)) return(call(f, a, b))
+    at_na <- eval(call(f, if (is.character(a)) a else "", if (is.character(b)) b else ""))
+    return(if (at_na) .s2r_or(call(f, a, b), na) else if (strict) .s2r_and(call(f, a, b), .s2r_not(na)) else call(f, a, b))
+  }
+  a_na <- .s2r_is_na(a); b_na <- .s2r_is_na(b)
+  # When only one side can be missing and that makes the comparison true, the
+  # `| is.na()` below already settles it; otherwise NA must become FALSE.
+  settled <- isFALSE(b_na) && f %in% c(">", ">=", "!=") || isFALSE(a_na) && f %in% c("<", "<=", "!=")
+  known <- if (isTRUE(a_na) || isTRUE(b_na)) FALSE else if (!strict || settled) call(f, a, b) else
+    Reduce(.s2r_and, list(call(f, a, b), .s2r_not(a_na), .s2r_not(b_na)))
+  .s2r_or(known, switch(f,
+    "==" = .s2r_and(a_na, b_na),
+    "!=" = .s2r_or(.s2r_and(a_na, .s2r_not(b_na)), .s2r_and(.s2r_not(a_na), b_na)),
+    ">"  = .s2r_and(a_na, .s2r_not(b_na)),
+    "<"  = .s2r_and(.s2r_not(a_na), b_na),
+    ">=" = a_na,
+    "<=" = b_na))
 }
 
 #' Convert Stata in-qualifier to R row subsetting
@@ -353,14 +574,15 @@ convert_in_qualifier <- function(in_expr) {
   parts <- strsplit(in_expr, "/")[[1]]
   if (length(parts) != 2) return(NULL)
 
-  start <- trimws(parts[1])
-  end <- trimws(parts[2])
-
-  # f or F = 1, l or L = nrow(data)
-  if (tolower(start) == "f") start <- "1"
-  if (tolower(end) == "l") end <- "nrow(data)"
-
-  paste0(start, ":", end)
+  # f or F = 1, l or L = nrow(data); -1 is the last row, -2 the one before it
+  row <- function(x) {
+    x <- trimws(x)
+    if (tolower(x) == "f") return("1")
+    if (tolower(x) == "l") return("nrow(data)")
+    if (grepl("^-[0-9]+$", x)) return(paste0("(nrow(data) - ", as.integer(substring(x, 2L)) - 1L, ")"))
+    x
+  }
+  paste0(row(parts[1]), ":", row(parts[2]))
 }
 
 #' Convert a Stata varlist string to a character vector of variable names

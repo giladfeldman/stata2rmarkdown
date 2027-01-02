@@ -1,0 +1,676 @@
+command,n,values,sum,sum_by_id
+keep if y > 4.5,6,6,45,355
+drop if y > 4.5,4,4,10,30
+replace w = 99 if y > 4.5,10,10,605,4487
+replace w = . if y > 4.5,10,4,11,32
+gen q = 1 if y > 4.5,10,6,6,45
+expand 2 if y > 4.5,16,16,100,740
+gen q = y > 4.5,10,10,6,45
+replace w = (y > 4.5) * 2 + w,10,10,41,257
+"gen q = cond(y > 4.5, 10, 20)",10,10,140,650
+summarize w if y > 4.5,6,,,
+regress w id if y > 4.5,6,,,
+correlate w id if y > 4.5,6,,,
+keep if y < 4.5,4,4,10,30
+drop if y < 4.5,6,6,45,355
+replace w = 99 if y < 4.5,10,10,414,1125
+gen q = y < 4.5,10,10,4,10
+regress w id if y < 4.5,4,,,
+keep if y >= 8,3,3,27,245
+drop if y >= 8,7,7,28,140
+replace w = 99 if y >= 8,10,10,318,2764
+gen q = y >= 8,10,10,3,27
+regress w id if y >= 8,3,,,
+keep if y <= 8,8,8,36,204
+drop if y <= 8,2,2,19,181
+replace w = 99 if y <= 8,10,10,799,3632
+gen q = y <= 8,10,10,8,36
+regress w id if y <= 8,8,,,
+keep if y == 8,1,1,8,64
+drop if y == 8,9,9,47,321
+replace w = 99 if y == 8,10,10,127,951
+replace w = . if y == 8,10,9,28,159
+gen q = 1 if y == 8,10,1,1,8
+expand 2 if y == 8,11,11,63,449
+gen q = y == 8,10,10,1,8
+replace w = (y == 8) * 2 + w,10,10,31,183
+"gen q = cond(y == 8, 10, 20)",10,10,190,1020
+summarize w if y == 8,1,,,
+keep if y != 8,9,9,47,321
+drop if y != 8,1,1,8,64
+replace w = 99 if y != 8,10,10,892,4661
+gen q = y != 8,10,10,9,47
+regress w id if y != 8,9,,,
+keep if !(y > 4),4,4,10,30
+drop if !(y > 4),6,6,45,355
+replace w = 99 if !(y > 4),10,10,414,1125
+gen q = !(y > 4),10,10,4,10
+regress w id if !(y > 4),4,,,
+keep if !(y < 4),7,7,49,371
+drop if !(y < 4),3,3,6,14
+replace w = 99 if !(y < 4),10,10,701,4871
+gen q = !(y < 4),10,10,7,49
+regress w id if !(y < 4),7,,,
+keep if y > z,1,1,10,100
+drop if y > z,9,9,45,285
+replace w = 99 if y > z,10,10,123,1107
+replace w = . if y > z,10,9,24,117
+gen q = 1 if y > z,10,1,1,10
+expand 2 if y > z,11,11,65,485
+gen q = y > z,10,10,1,10
+replace w = (y > z) * 2 + w,10,10,31,187
+"gen q = cond(y > z, 10, 20)",10,10,190,1000
+summarize w if y > z,1,,,
+keep if y < z,6,6,24,124
+drop if y < z,4,4,31,261
+replace w = 99 if y < z,10,10,605,2464
+gen q = y < z,10,10,6,24
+regress w id if y < z,6,,,
+keep if y >= z,4,4,31,261
+drop if y >= z,6,6,24,124
+replace w = 99 if y >= z,10,10,414,3148
+gen q = y >= z,10,10,4,31
+regress w id if y >= z,4,,,
+keep if y <= z,9,9,45,285
+drop if y <= z,1,1,10,100
+replace w = 99 if y <= z,10,10,896,4505
+gen q = y <= z,10,10,9,45
+regress w id if y <= z,9,,,
+keep if y == z,3,3,21,161
+drop if y == z,7,7,34,224
+replace w = 99 if y == z,10,10,320,2208
+replace w = . if y == z,10,7,23,129
+gen q = 1 if y == z,10,3,3,21
+expand 2 if y == z,13,13,76,546
+gen q = y == z,10,10,3,21
+replace w = (y == z) * 2 + w,10,10,35,209
+"gen q = cond(y == z, 10, 20)",10,10,170,890
+summarize w if y == z,3,,,
+regress w id if y == z,3,,,
+correlate w id if y == z,3,,,
+keep if y != z,7,7,34,224
+drop if y != z,3,3,21,161
+replace w = 99 if y != z,10,10,699,3404
+gen q = y != z,10,10,7,34
+regress w id if y != z,7,,,
+keep if y == .,2,2,19,181
+drop if y == .,8,8,36,204
+replace w = 99 if y == .,10,10,220,1980
+gen q = y == .,10,10,2,19
+regress w id if y == .,2,,,
+keep if y != .,8,8,36,204
+drop if y != .,2,2,19,181
+replace w = 99 if y != .,10,10,799,3632
+gen q = y != .,10,10,8,36
+regress w id if y != .,8,,,
+keep if y < .,8,8,36,204
+drop if y < .,2,2,19,181
+replace w = 99 if y < .,10,10,799,3632
+replace w = . if y < .,10,2,7,68
+gen q = 1 if y < .,10,8,8,36
+expand 2 if y < .,18,18,91,589
+gen q = y < .,10,10,8,36
+replace w = (y < .) * 2 + w,10,10,45,239
+"gen q = cond(y < ., 10, 20)",10,10,120,740
+summarize w if y < .,8,,,
+regress w id if y < .,8,,,
+correlate w id if y < .,8,,,
+keep if y >= .,2,2,19,181
+drop if y >= .,8,8,36,204
+replace w = 99 if y >= .,10,10,220,1980
+gen q = y >= .,10,10,2,19
+regress w id if y >= .,2,,,
+keep if y > .,0,0,0,0
+drop if y > .,10,10,55,385
+replace w = 99 if y > .,10,10,29,167
+gen q = y > .,10,10,0,0
+keep if y <= .,10,10,55,385
+drop if y <= .,0,0,0,0
+replace w = 99 if y <= .,10,10,990,5445
+gen q = y <= .,10,10,10,55
+regress w id if y <= .,10,,,
+keep if missing(y),2,2,19,181
+drop if missing(y),8,8,36,204
+replace w = 99 if missing(y),10,10,220,1980
+replace w = . if missing(y),10,8,22,99
+gen q = 1 if missing(y),10,2,2,19
+expand 2 if missing(y),12,12,74,566
+gen q = missing(y),10,10,2,19
+replace w = (missing(y)) * 2 + w,10,10,33,205
+"gen q = cond(missing(y), 10, 20)",10,10,180,910
+summarize w if missing(y),2,,,
+regress w id if missing(y),2,,,
+correlate w id if missing(y),2,,,
+keep if !missing(y),8,8,36,204
+drop if !missing(y),2,2,19,181
+replace w = 99 if !missing(y),10,10,799,3632
+gen q = !missing(y),10,10,8,36
+regress w id if !missing(y),8,,,
+keep if mi(y),2,2,19,181
+drop if mi(y),8,8,36,204
+replace w = 99 if mi(y),10,10,220,1980
+gen q = mi(y),10,10,2,19
+regress w id if mi(y),2,,,
+keep if y > 4 & z > 103,5,5,37,291
+drop if y > 4 & z > 103,5,5,18,94
+replace w = 99 if y > 4 & z > 103,10,10,507,3703
+gen q = y > 4 & z > 103,10,10,5,37
+regress w id if y > 4 & z > 103,5,,,
+keep if y > 4 | z > 103,7,7,48,364
+drop if y > 4 | z > 103,3,3,7,21
+replace w = 99 if y > 4 | z > 103,10,10,699,4769
+replace w = . if y > 4 | z > 103,10,3,6,17
+gen q = 1 if y > 4 | z > 103,10,7,7,48
+expand 2 if y > 4 | z > 103,17,17,103,749
+gen q = y > 4 | z > 103,10,10,7,48
+replace w = (y > 4 | z > 103) * 2 + w,10,10,43,263
+"gen q = cond(y > 4 | z > 103, 10, 20)",10,10,130,620
+summarize w if y > 4 | z > 103,7,,,
+regress w id if y > 4 | z > 103,7,,,
+correlate w id if y > 4 | z > 103,7,,,
+keep if y > 4 & !missing(y),4,4,26,174
+drop if y > 4 & !missing(y),6,6,29,211
+replace w = 99 if y > 4 & !missing(y),10,10,414,2674
+gen q = y > 4 & !missing(y),10,10,4,26
+regress w id if y > 4 & !missing(y),4,,,
+keep if y > 4 & y < .,4,4,26,174
+drop if y > 4 & y < .,6,6,29,211
+replace w = 99 if y > 4 & y < .,10,10,414,2674
+gen q = y > 4 & y < .,10,10,4,26
+regress w id if y > 4 & y < .,4,,,
+keep if g == 1,5,5,25,165
+drop if g == 1,5,5,30,220
+replace w = 99 if g == 1,10,10,511,2579
+gen q = g == 1,10,10,5,25
+regress w id if g == 1,5,,,
+keep if g,10,10,55,385
+drop if g,0,0,0,0
+replace w = 99 if g,10,10,990,5445
+replace w = . if g,10,0,0,0
+gen q = 1 if g,10,10,10,55
+expand 2 if g,20,20,110,770
+gen q = g,10,10,15,85
+replace w = (g) * 2 + w,10,10,59,337
+"gen q = cond(g, 10, 20)",10,10,100,550
+summarize w if g,10,,,
+regress w id if g,10,,,
+correlate w id if g,10,,,
+keep if !g,0,0,0,0
+drop if !g,10,10,55,385
+replace w = 99 if !g,10,10,29,167
+gen q = !g,10,10,0,0
+keep if g1,5,5,30,220
+drop if g1,5,5,25,165
+replace w = 99 if g1,10,10,508,3033
+gen q = g1,10,10,5,30
+regress w id if g1,5,,,
+keep if !g1,5,5,25,165
+drop if !g1,5,5,30,220
+replace w = 99 if !g1,10,10,511,2579
+gen q = !g1,10,10,5,25
+regress w id if !g1,5,,,
+keep if y,10,10,55,385
+drop if y,0,0,0,0
+replace w = 99 if y,10,10,990,5445
+replace w = . if y,10,0,0,0
+gen q = 1 if y,10,10,10,55
+expand 2 if y,20,20,110,770
+gen q = y,10,8,36,204
+replace w = (y) * 2 + w,10,8,94,507
+"gen q = cond(y, 10, 20)",10,10,100,550
+summarize w if y,10,,,
+regress w id if y,10,,,
+correlate w id if y,10,,,
+keep if !y,0,0,0,0
+drop if !y,10,10,55,385
+replace w = 99 if !y,10,10,29,167
+gen q = !y,10,10,0,0
+keep if y - 1,9,9,54,384
+drop if y - 1,1,1,1,1
+replace w = 99 if y - 1,10,10,892,5347
+gen q = y - 1,10,8,28,168
+regress w id if y - 1,9,,,
+keep if y + z > 110,5,5,35,275
+drop if y + z > 110,5,5,20,110
+replace w = 99 if y + z > 110,10,10,505,3505
+gen q = y + z > 110,10,10,5,35
+regress w id if y + z > 110,5,,,
+keep if -y > -5,6,6,29,211
+drop if -y > -5,4,4,26,174
+replace w = 99 if -y > -5,10,10,605,2938
+replace w = . if -y > -5,10,4,11,67
+gen q = 1 if -y > -5,10,6,6,29
+expand 2 if -y > -5,16,16,84,596
+gen q = -y > -5,10,10,6,29
+replace w = (-y > -5) * 2 + w,10,10,41,225
+"gen q = cond(-y > -5, 10, 20)",10,10,140,810
+summarize w if -y > -5,6,,,
+regress w id if -y > -5,6,,,
+correlate w id if -y > -5,6,,,
+keep if y * 2 > 8,6,6,45,355
+drop if y * 2 > 8,4,4,10,30
+replace w = 99 if y * 2 > 8,10,10,605,4487
+gen q = y * 2 > 8,10,10,6,45
+regress w id if y * 2 > 8,6,,,
+keep if (y > 4) == 1,6,6,45,355
+drop if (y > 4) == 1,4,4,10,30
+replace w = 99 if (y > 4) == 1,10,10,605,4487
+gen q = (y > 4) == 1,10,10,6,45
+regress w id if (y > 4) == 1,6,,,
+keep if (y > 4) + (z > 103) == 2,5,5,37,291
+drop if (y > 4) + (z > 103) == 2,5,5,18,94
+replace w = 99 if (y > 4) + (z > 103) == 2,10,10,507,3703
+gen q = (y > 4) + (z > 103) == 2,10,10,5,37
+regress w id if (y > 4) + (z > 103) == 2,5,,,
+"keep if s == ""a""",5,5,25,165
+"drop if s == ""a""",5,5,30,220
+"replace w = 99 if s == ""a""",10,10,511,2579
+"replace w = . if s == ""a""",10,5,16,104
+"gen q = 1 if s == ""a""",10,5,5,25
+"expand 2 if s == ""a""",15,15,80,550
+"gen q = s == ""a""",10,10,5,25
+"replace w = (s == ""a"") * 2 + w",10,10,39,217
+"gen q = cond(s == ""a"", 10, 20)",10,10,150,850
+"summarize w if s == ""a""",5,,,
+"regress w id if s == ""a""",5,,,
+"correlate w id if s == ""a""",5,,,
+"keep if s != ""a""",5,5,30,220
+"drop if s != ""a""",5,5,25,165
+"replace w = 99 if s != ""a""",10,10,508,3033
+"gen q = s != ""a""",10,10,5,30
+"regress w id if s != ""a""",5,,,
+"keep if s == """"",5,5,30,220
+"drop if s == """"",5,5,25,165
+"replace w = 99 if s == """"",10,10,508,3033
+"gen q = s == """"",10,10,5,30
+"regress w id if s == """"",5,,,
+"keep if s != """"",5,5,25,165
+"drop if s != """"",5,5,30,220
+"replace w = 99 if s != """"",10,10,511,2579
+"gen q = s != """"",10,10,5,25
+"regress w id if s != """"",5,,,
+"keep if inlist(g, 1, 3)",5,5,25,165
+"drop if inlist(g, 1, 3)",5,5,30,220
+"replace w = 99 if inlist(g, 1, 3)",10,10,511,2579
+"replace w = . if inlist(g, 1, 3)",10,5,16,104
+"gen q = 1 if inlist(g, 1, 3)",10,5,5,25
+"expand 2 if inlist(g, 1, 3)",15,15,80,550
+"gen q = inlist(g, 1, 3)",10,10,5,25
+"replace w = (inlist(g, 1, 3)) * 2 + w",10,10,39,217
+"gen q = cond(inlist(g, 1, 3), 10, 20)",10,10,150,850
+"summarize w if inlist(g, 1, 3)",5,,,
+"regress w id if inlist(g, 1, 3)",5,,,
+"correlate w id if inlist(g, 1, 3)",5,,,
+"keep if !inlist(g, 1)",5,5,30,220
+"drop if !inlist(g, 1)",5,5,25,165
+"replace w = 99 if !inlist(g, 1)",10,10,508,3033
+"gen q = !inlist(g, 1)",10,10,5,30
+"regress w id if !inlist(g, 1)",5,,,
+"keep if inlist(y, 1, 2, .)",4,4,22,186
+"drop if inlist(y, 1, 2, .)",6,6,33,199
+"replace w = 99 if inlist(y, 1, 2, .)",10,10,415,2272
+"gen q = inlist(y, 1, 2, .)",10,10,4,22
+"regress w id if inlist(y, 1, 2, .)",4,,,
+"keep if inrange(y, 2, 5)",4,4,14,54
+"drop if inrange(y, 2, 5)",6,6,41,331
+"replace w = 99 if inrange(y, 2, 5)",10,10,412,1507
+"gen q = inrange(y, 2, 5)",10,10,4,14
+"regress w id if inrange(y, 2, 5)",4,,,
+"keep if !inrange(y, 2, 5)",6,6,41,331
+"drop if !inrange(y, 2, 5)",4,4,14,54
+"replace w = 99 if !inrange(y, 2, 5)",10,10,607,4105
+"replace w = . if !inrange(y, 2, 5)",10,4,13,46
+"gen q = 1 if !inrange(y, 2, 5)",10,6,6,41
+"expand 2 if !inrange(y, 2, 5)",16,16,96,716
+"gen q = !inrange(y, 2, 5)",10,10,6,41
+"replace w = (!inrange(y, 2, 5)) * 2 + w",10,10,41,249
+"gen q = cond(!inrange(y, 2, 5), 10, 20)",10,10,140,690
+"summarize w if !inrange(y, 2, 5)",6,,,
+"regress w id if !inrange(y, 2, 5)",6,,,
+"correlate w id if !inrange(y, 2, 5)",6,,,
+keep if y > r(mean),6,6,45,355
+drop if y > r(mean),4,4,10,30
+replace w = 99 if y > r(mean),10,10,605,4487
+gen q = y > r(mean),10,10,6,45
+keep if y < r(mean),4,4,10,30
+drop if y < r(mean),6,6,45,355
+replace w = 99 if y < r(mean),10,10,414,1125
+gen q = y < r(mean),10,10,4,10
+keep if y > r(mean) + r(sd),4,4,34,294
+drop if y > r(mean) + r(sd),6,6,21,91
+replace w = 99 if y > r(mean) + r(sd),10,10,415,3443
+gen q = y > r(mean) + r(sd),10,10,4,34
+keep if _n > 3,7,7,49,371
+drop if _n > 3,3,3,6,14
+replace w = 99 if _n > 3,10,10,701,4871
+replace w = . if _n > 3,10,3,8,20
+gen q = 1 if _n > 3,10,7,7,49
+expand 2 if _n > 3,17,17,104,756
+gen q = _n > 3,10,10,7,49
+replace w = (_n > 3) * 2 + w,10,10,43,265
+"gen q = cond(_n > 3, 10, 20)",10,10,130,610
+summarize w if _n > 3,7,,,
+regress w id if _n > 3,7,,,
+correlate w id if _n > 3,7,,,
+keep if _n < _N,9,9,45,285
+drop if _n < _N,1,1,10,100
+replace w = 99 if _n < _N,10,10,896,4505
+gen q = _n < _N,10,10,9,45
+regress w id if _n < _N,9,,,
+keep if abs(y) > 3,7,7,49,371
+drop if abs(y) > 3,3,3,6,14
+replace w = 99 if abs(y) > 3,10,10,701,4871
+gen q = abs(y) > 3,10,10,7,49
+regress w id if abs(y) > 3,7,,,
+keep if y ~= 8,9,9,47,321
+drop if y ~= 8,1,1,8,64
+replace w = 99 if y ~= 8,10,10,892,4661
+gen q = y ~= 8,10,10,9,47
+regress w id if y ~= 8,9,,,
+keep if y>2 & y<6 & g==2,1,1,4,16
+drop if y>2 & y<6 & g==2,9,9,51,369
+replace w = 99 if y>2 & y<6 & g==2,10,10,125,551
+replace w = . if y>2 & y<6 & g==2,10,9,26,155
+gen q = 1 if y>2 & y<6 & g==2,10,1,1,4
+expand 2 if y>2 & y<6 & g==2,11,11,59,401
+gen q = y>2 & y<6 & g==2,10,10,1,4
+replace w = (y>2 & y<6 & g==2) * 2 + w,10,10,31,175
+"gen q = cond(y>2 & y<6 & g==2, 10, 20)",10,10,190,1060
+summarize w if y>2 & y<6 & g==2,1,,,
+keep if y > 2 & (z < 104 | g == 2),4,4,28,216
+drop if y > 2 & (z < 104 | g == 2),6,6,27,169
+replace w = 99 if y > 2 & (z < 104 | g == 2),10,10,411,2839
+gen q = y > 2 & (z < 104 | g == 2),10,10,4,28
+regress w id if y > 2 & (z < 104 | g == 2),4,,,
+keep if y/z > 0.04,8,8,52,380
+drop if y/z > 0.04,2,2,3,5
+replace w = 99 if y/z > 0.04,10,10,795,5153
+gen q = y/z > 0.04,10,10,8,52
+regress w id if y/z > 0.04,8,,,
+keep if 4.5 < y,6,6,45,355
+drop if 4.5 < y,4,4,10,30
+replace w = 99 if 4.5 < y,10,10,605,4487
+gen q = 4.5 < y,10,10,6,45
+regress w id if 4.5 < y,6,,,
+keep if 4 == y,1,1,4,16
+drop if 4 == y,9,9,51,369
+replace w = 99 if 4 == y,10,10,125,551
+replace w = . if 4 == y,10,9,26,155
+gen q = 1 if 4 == y,10,1,1,4
+expand 2 if 4 == y,11,11,59,401
+gen q = 4 == y,10,10,1,4
+replace w = (4 == y) * 2 + w,10,10,31,175
+"gen q = cond(4 == y, 10, 20)",10,10,190,1060
+summarize w if 4 == y,1,,,
+keep if missing(s),5,5,30,220
+drop if missing(s),5,5,25,165
+replace w = 99 if missing(s),10,10,508,3033
+replace w = . if missing(s),10,5,13,63
+gen q = 1 if missing(s),10,5,5,30
+expand 2 if missing(s),15,15,85,605
+gen q = missing(s),10,10,5,30
+replace w = (missing(s)) * 2 + w,10,10,39,227
+"gen q = cond(missing(s), 10, 20)",10,10,150,800
+summarize w if missing(s),5,,,
+regress w id if missing(s),5,,,
+correlate w id if missing(s),5,,,
+keep if !missing(s),5,5,25,165
+drop if !missing(s),5,5,30,220
+replace w = 99 if !missing(s),10,10,511,2579
+replace w = . if !missing(s),10,5,16,104
+gen q = 1 if !missing(s),10,5,5,25
+expand 2 if !missing(s),15,15,80,550
+gen q = !missing(s),10,10,5,25
+replace w = (!missing(s)) * 2 + w,10,10,39,217
+"gen q = cond(!missing(s), 10, 20)",10,10,150,850
+summarize w if !missing(s),5,,,
+regress w id if !missing(s),5,,,
+correlate w id if !missing(s),5,,,
+"keep if missing(y, z)",4,4,29,239
+"drop if missing(y, z)",6,6,26,146
+"replace w = 99 if missing(y, z)",10,10,411,2941
+"replace w = . if missing(y, z)",10,6,15,70
+"gen q = 1 if missing(y, z)",10,4,4,29
+"expand 2 if missing(y, z)",14,14,84,624
+"gen q = missing(y, z)",10,10,4,29
+"replace w = (missing(y, z)) * 2 + w",10,10,37,225
+"gen q = cond(missing(y, z), 10, 20)",10,10,160,810
+"summarize w if missing(y, z)",4,,,
+"regress w id if missing(y, z)",4,,,
+"correlate w id if missing(y, z)",4,,,
+"keep if !missing(y, z)",6,6,26,146
+"drop if !missing(y, z)",4,4,29,239
+"replace w = 99 if !missing(y, z)",10,10,608,2671
+"replace w = . if !missing(y, z)",10,4,14,97
+"gen q = 1 if !missing(y, z)",10,6,6,26
+"expand 2 if !missing(y, z)",16,16,81,531
+"gen q = !missing(y, z)",10,10,6,26
+"replace w = (!missing(y, z)) * 2 + w",10,10,41,219
+"gen q = cond(!missing(y, z), 10, 20)",10,10,140,840
+"summarize w if !missing(y, z)",6,,,
+"regress w id if !missing(y, z)",6,,,
+"correlate w id if !missing(y, z)",6,,,
+"keep if mi(y, s)",6,6,39,301
+"drop if mi(y, s)",4,4,16,84
+"replace w = 99 if mi(y, s)",10,10,605,3906
+"replace w = . if mi(y, s)",10,4,11,45
+"gen q = 1 if mi(y, s)",10,6,6,39
+"expand 2 if mi(y, s)",16,16,94,686
+"gen q = mi(y, s)",10,10,6,39
+"replace w = (mi(y, s)) * 2 + w",10,10,41,245
+"gen q = cond(mi(y, s), 10, 20)",10,10,140,710
+"summarize w if mi(y, s)",6,,,
+"regress w id if mi(y, s)",6,,,
+"correlate w id if mi(y, s)",6,,,
+"keep if inrange(y, ., 5)",5,5,15,55
+"drop if inrange(y, ., 5)",5,5,40,330
+"replace w = 99 if inrange(y, ., 5)",10,10,510,1605
+"replace w = . if inrange(y, ., 5)",10,5,15,120
+"gen q = 1 if inrange(y, ., 5)",10,5,5,15
+"expand 2 if inrange(y, ., 5)",15,15,70,440
+"gen q = inrange(y, ., 5)",10,10,5,15
+"replace w = (inrange(y, ., 5)) * 2 + w",10,10,39,197
+"gen q = cond(inrange(y, ., 5), 10, 20)",10,10,150,950
+"summarize w if inrange(y, ., 5)",5,,,
+"regress w id if inrange(y, ., 5)",5,,,
+"correlate w id if inrange(y, ., 5)",5,,,
+"keep if inrange(y, 5, .)",4,4,26,174
+"drop if inrange(y, 5, .)",6,6,29,211
+"replace w = 99 if inrange(y, 5, .)",10,10,414,2674
+"replace w = . if inrange(y, 5, .)",10,6,18,100
+"gen q = 1 if inrange(y, 5, .)",10,4,4,26
+"expand 2 if inrange(y, 5, .)",14,14,81,559
+"gen q = inrange(y, 5, .)",10,10,4,26
+"replace w = (inrange(y, 5, .)) * 2 + w",10,10,37,219
+"gen q = cond(inrange(y, 5, .), 10, 20)",10,10,160,840
+"summarize w if inrange(y, 5, .)",4,,,
+"regress w id if inrange(y, 5, .)",4,,,
+"correlate w id if inrange(y, 5, .)",4,,,
+"keep if inrange(., 1, 5)",0,0,0,0
+"drop if inrange(., 1, 5)",10,10,55,385
+"replace w = 99 if inrange(., 1, 5)",10,10,29,167
+"replace w = . if inrange(., 1, 5)",10,10,29,167
+"gen q = 1 if inrange(., 1, 5)",10,0,0,0
+"expand 2 if inrange(., 1, 5)",10,10,55,385
+"gen q = inrange(., 1, 5)",10,10,0,0
+"replace w = (inrange(., 1, 5)) * 2 + w",10,10,29,167
+"gen q = cond(inrange(., 1, 5), 10, 20)",10,10,200,1100
+"summarize w if inrange(., 1, 5)",0,,,
+keep if !(y > 4 & z > 103),5,5,18,94
+drop if !(y > 4 & z > 103),5,5,37,291
+replace w = 99 if !(y > 4 & z > 103),10,10,512,1909
+replace w = . if !(y > 4 & z > 103),10,5,17,127
+gen q = 1 if !(y > 4 & z > 103),10,5,5,18
+expand 2 if !(y > 4 & z > 103),15,15,73,479
+gen q = !(y > 4 & z > 103),10,10,5,18
+replace w = (!(y > 4 & z > 103)) * 2 + w,10,10,39,203
+"gen q = cond(!(y > 4 & z > 103), 10, 20)",10,10,150,920
+summarize w if !(y > 4 & z > 103),5,,,
+regress w id if !(y > 4 & z > 103),5,,,
+correlate w id if !(y > 4 & z > 103),5,,,
+keep if !(y == 5),9,9,50,360
+drop if !(y == 5),1,1,5,25
+replace w = 99 if !(y == 5),10,10,894,4965
+replace w = . if !(y == 5),10,1,3,15
+gen q = 1 if !(y == 5),10,9,9,50
+expand 2 if !(y == 5),19,19,105,745
+gen q = !(y == 5),10,10,9,50
+replace w = (!(y == 5)) * 2 + w,10,10,47,267
+"gen q = cond(!(y == 5), 10, 20)",10,10,110,600
+summarize w if !(y == 5),9,,,
+regress w id if !(y == 5),9,,,
+correlate w id if !(y == 5),9,,,
+keep if !(y > 4) | g == 1,7,7,31,185
+drop if !(y > 4) | g == 1,3,3,24,200
+replace w = 99 if !(y > 4) | g == 1,10,10,704,3157
+replace w = . if !(y > 4) | g == 1,10,3,11,88
+gen q = 1 if !(y > 4) | g == 1,10,7,7,31
+expand 2 if !(y > 4) | g == 1,17,17,86,570
+gen q = !(y > 4) | g == 1,10,10,7,31
+replace w = (!(y > 4) | g == 1) * 2 + w,10,10,43,229
+"gen q = cond(!(y > 4) | g == 1, 10, 20)",10,10,130,790
+summarize w if !(y > 4) | g == 1,7,,,
+regress w id if !(y > 4) | g == 1,7,,,
+correlate w id if !(y > 4) | g == 1,7,,,
+keep if y > 3 & !(z == 106),6,6,43,335
+drop if y > 3 & !(z == 106),4,4,12,50
+replace w = 99 if y > 3 & !(z == 106),10,10,607,4307
+replace w = . if y > 3 & !(z == 106),10,4,13,50
+gen q = 1 if y > 3 & !(z == 106),10,6,6,43
+expand 2 if y > 3 & !(z == 106),16,16,98,720
+gen q = y > 3 & !(z == 106),10,10,6,43
+replace w = (y > 3 & !(z == 106)) * 2 + w,10,10,41,253
+"gen q = cond(y > 3 & !(z == 106), 10, 20)",10,10,140,670
+summarize w if y > 3 & !(z == 106),6,,,
+regress w id if y > 3 & !(z == 106),6,,,
+correlate w id if y > 3 & !(z == 106),6,,,
+"keep if cond(y > 5, 1, 0)",5,5,40,330
+"drop if cond(y > 5, 1, 0)",5,5,15,55
+"replace w = 99 if cond(y > 5, 1, 0)",10,10,509,4007
+"replace w = . if cond(y > 5, 1, 0)",10,5,14,47
+"gen q = 1 if cond(y > 5, 1, 0)",10,5,5,40
+"expand 2 if cond(y > 5, 1, 0)",15,15,95,715
+"gen q = cond(y > 5, 1, 0)",10,10,5,40
+"replace w = (cond(y > 5, 1, 0)) * 2 + w",10,10,39,247
+"gen q = cond(cond(y > 5, 1, 0), 10, 20)",10,10,150,700
+"summarize w if cond(y > 5, 1, 0)",5,,,
+"regress w id if cond(y > 5, 1, 0)",5,,,
+"correlate w id if cond(y > 5, 1, 0)",5,,,
+"keep if cond(missing(y), 0, y > 3)",5,5,30,190
+"drop if cond(missing(y), 0, y > 3)",5,5,25,195
+"replace w = 99 if cond(missing(y), 0, y > 3)",10,10,510,3058
+"replace w = . if cond(missing(y), 0, y > 3)",10,5,15,88
+"gen q = 1 if cond(missing(y), 0, y > 3)",10,5,5,30
+"expand 2 if cond(missing(y), 0, y > 3)",15,15,85,575
+"gen q = cond(missing(y), 0, y > 3)",10,10,5,30
+"replace w = (cond(missing(y), 0, y > 3)) * 2 + w",10,10,39,227
+"gen q = cond(cond(missing(y), 0, y > 3), 10, 20)",10,10,150,800
+"summarize w if cond(missing(y), 0, y > 3)",5,,,
+"regress w id if cond(missing(y), 0, y > 3)",5,,,
+"correlate w id if cond(missing(y), 0, y > 3)",5,,,
+"keep if s > ""a""",0,0,0,0
+"drop if s > ""a""",10,10,55,385
+"replace w = 99 if s > ""a""",10,10,29,167
+"replace w = . if s > ""a""",10,10,29,167
+"gen q = 1 if s > ""a""",10,0,0,0
+"expand 2 if s > ""a""",10,10,55,385
+"gen q = s > ""a""",10,10,0,0
+"replace w = (s > ""a"") * 2 + w",10,10,29,167
+"gen q = cond(s > ""a"", 10, 20)",10,10,200,1100
+"summarize w if s > ""a""",0,,,
+keep if y != z & g == 1,4,4,16,84
+drop if y != z & g == 1,6,6,39,301
+replace w = 99 if y != z & g == 1,10,10,414,1706
+replace w = . if y != z & g == 1,10,6,18,122
+gen q = 1 if y != z & g == 1,10,4,4,16
+expand 2 if y != z & g == 1,14,14,71,469
+gen q = y != z & g == 1,10,10,4,16
+replace w = (y != z & g == 1) * 2 + w,10,10,37,199
+"gen q = cond(y != z & g == 1, 10, 20)",10,10,160,940
+summarize w if y != z & g == 1,4,,,
+regress w id if y != z & g == 1,4,,,
+correlate w id if y != z & g == 1,4,,,
+"keep if inlist(s, ""a"", """")",10,10,55,385
+"drop if inlist(s, ""a"", """")",0,0,0,0
+"replace w = 99 if inlist(s, ""a"", """")",10,10,990,5445
+"replace w = . if inlist(s, ""a"", """")",10,0,0,0
+"gen q = 1 if inlist(s, ""a"", """")",10,10,10,55
+"expand 2 if inlist(s, ""a"", """")",20,20,110,770
+"gen q = inlist(s, ""a"", """")",10,10,10,55
+"replace w = (inlist(s, ""a"", """")) * 2 + w",10,10,49,277
+"gen q = cond(inlist(s, ""a"", """"), 10, 20)",10,10,100,550
+"summarize w if inlist(s, ""a"", """")",10,,,
+"regress w id if inlist(s, ""a"", """")",10,,,
+"correlate w id if inlist(s, ""a"", """")",10,,,
+keep if y[_n-1] > 3,7,7,46,356
+drop if y[_n-1] > 3,3,3,9,29
+replace w = 99 if y[_n-1] > 3,10,10,703,4585
+replace w = . if y[_n-1] > 3,10,3,10,31
+gen q = 1 if y[_n-1] > 3,10,7,7,46
+expand 2 if y[_n-1] > 3,17,17,101,741
+gen q = y[_n-1] > 3,10,10,7,46
+replace w = (y[_n-1] > 3) * 2 + w,10,10,43,259
+"gen q = cond(y[_n-1] > 3, 10, 20)",10,10,130,640
+summarize w if y[_n-1] > 3,7,,,
+regress w id if y[_n-1] > 3,7,,,
+correlate w id if y[_n-1] > 3,7,,,
+keep if y[_n+1] < 5,3,3,6,14
+drop if y[_n+1] < 5,7,7,49,371
+replace w = 99 if y[_n+1] < 5,10,10,318,741
+replace w = . if y[_n+1] < 5,10,7,21,147
+gen q = 1 if y[_n+1] < 5,10,3,3,6
+expand 2 if y[_n+1] < 5,13,13,61,399
+gen q = y[_n+1] < 5,10,10,3,6
+replace w = (y[_n+1] < 5) * 2 + w,10,10,35,179
+"gen q = cond(y[_n+1] < 5, 10, 20)",10,10,170,1040
+summarize w if y[_n+1] < 5,3,,,
+regress w id if y[_n+1] < 5,3,,,
+correlate w id if y[_n+1] < 5,3,,,
+keep if sqrt(y) > 2,6,6,45,355
+drop if sqrt(y) > 2,4,4,10,30
+replace w = 99 if sqrt(y) > 2,10,10,605,4487
+replace w = . if sqrt(y) > 2,10,4,11,32
+gen q = 1 if sqrt(y) > 2,10,6,6,45
+expand 2 if sqrt(y) > 2,16,16,100,740
+gen q = sqrt(y) > 2,10,10,6,45
+replace w = (sqrt(y) > 2) * 2 + w,10,10,41,257
+"gen q = cond(sqrt(y) > 2, 10, 20)",10,10,140,650
+summarize w if sqrt(y) > 2,6,,,
+regress w id if sqrt(y) > 2,6,,,
+correlate w id if sqrt(y) > 2,6,,,
+keep if ln(y) > 1,8,8,52,380
+drop if ln(y) > 1,2,2,3,5
+replace w = 99 if ln(y) > 1,10,10,795,5153
+replace w = . if ln(y) > 1,10,2,3,5
+gen q = 1 if ln(y) > 1,10,8,8,52
+expand 2 if ln(y) > 1,18,18,107,765
+gen q = ln(y) > 1,10,10,8,52
+replace w = (ln(y) > 1) * 2 + w,10,10,45,271
+"gen q = cond(ln(y) > 1, 10, 20)",10,10,120,580
+summarize w if ln(y) > 1,8,,,
+regress w id if ln(y) > 1,8,,,
+correlate w id if ln(y) > 1,8,,,
+keep if (y > 4) != (z > 103),2,2,11,73
+drop if (y > 4) != (z > 103),8,8,44,312
+replace w = 99 if (y > 4) != (z > 103),10,10,221,1233
+replace w = . if (y > 4) != (z > 103),10,8,23,144
+gen q = 1 if (y > 4) != (z > 103),10,2,2,11
+expand 2 if (y > 4) != (z > 103),12,12,66,458
+gen q = (y > 4) != (z > 103),10,10,2,11
+replace w = ((y > 4) != (z > 103)) * 2 + w,10,10,33,189
+"gen q = cond((y > 4) != (z > 103), 10, 20)",10,10,180,990
+summarize w if (y > 4) != (z > 103),2,,,
+regress w id if (y > 4) != (z > 103),2,,,
+correlate w id if (y > 4) != (z > 103),2,,,
+keep if -y < 0,8,8,36,204
+drop if -y < 0,2,2,19,181
+replace w = 99 if -y < 0,10,10,799,3632
+replace w = . if -y < 0,10,2,7,68
+gen q = 1 if -y < 0,10,8,8,36
+expand 2 if -y < 0,18,18,91,589
+gen q = -y < 0,10,10,8,36
+replace w = (-y < 0) * 2 + w,10,10,45,239
+"gen q = cond(-y < 0, 10, 20)",10,10,120,740
+summarize w if -y < 0,8,,,
+regress w id if -y < 0,8,,,
+correlate w id if -y < 0,8,,,
