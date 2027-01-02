@@ -149,7 +149,8 @@ convert_do_to_rmd <- function(do_path,
       rmarkdown::render(
         rmd_result$rmd_path,
         output_dir = output_dir,
-        quiet = TRUE
+        quiet = TRUE,
+        envir = new.env(parent = globalenv())   # nothing passes from one report into the next
       )
     }, error = function(e) {
       warning("HTML rendering failed: ", e$message,

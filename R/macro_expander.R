@@ -339,9 +339,11 @@ expand_foreach <- function(foreach_info, body, env) {
   }
 
   if (is.null(values) || length(values) == 0) {
-    # Can't resolve -- emit as TODO comment
+    # Can't resolve -- emit as TODO comment that says what later commands cannot use
+    effect <- .s2r_effect(c("{", body, "}"))
     return(paste0("// TODO [STATA MACRO]: foreach ", macro_name,
-                  " -- cannot resolve loop values at parse time"))
+                  " -- cannot resolve loop values at parse time",
+                  if (effect[["r"]]) "; the loop saves results in r()", if (effect[["e"]]) "; the loop fits a model"))
   }
 
   # Expand: for each value, substitute `macro_name' with the value

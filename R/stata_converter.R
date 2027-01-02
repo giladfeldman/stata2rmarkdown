@@ -38,9 +38,17 @@ convert_all_commands <- function(parsed_commands, dta_info = NULL) {
   #     a literal `panel_var` token (Q2a fix).
   state_dta_info <- if (is.list(dta_info)) dta_info else list()
   state_dta_info$xtset_state <- NULL
+  given <- !is.null(state_dta_info[["data"]])   # `$data` would also match `data_state`
+  types <- vapply(parsed_commands, function(x) as.character(x$command_type %||% ""), character(1))
+
+  data_flags <- .s2r_data_flags(parsed_commands, types)   # once: reading every command for each command is quadratic
+  saved <- list(r = list(names = character(0), by = NULL), model = list(stata = 0L, r = 0L, by = NULL, stored = list()))
+  xtset_kept <- NULL                                      # the binding at the last `preserve`
+  xtset_seen <- FALSE
 
   for (i in seq_along(parsed_commands)) {
     cmd <- parsed_commands[[i]]
+    state_dta_info$data_state <- .s2r_data_state(data_flags, i, given = given)
     result <- convert_stata_to_r(cmd, state_dta_info)
     result$order <- i
     result$stata_command <- cmd$command_type
@@ -61,6 +69,13 @@ convert_all_commands <- function(parsed_commands, dta_info = NULL) {
       result$is_transformation <- cmd$command_type %in% DATA_COMMANDS
     }
 
+    # A value in r() or e(), or a fitted model, that the R code does not have at
+    # this point is reported; the command never gets an older one.
+    saved$no_panel <- xtset_seen && is.null(state_dta_info$xtset_state)
+    result$fits_model <- .s2r_effect(cmd$raw, saved$version, saved$programs)[["e"]]
+    result <- .s2r_guard_saved(cmd, result, saved)
+    saved <- .s2r_update_saved(cmd, result, saved, i)
+
     # Update running state from xtset / tsset so downstream xtreg sees the binding.
     if (identical(cmd$command_type, "xtset") || identical(cmd$command_type, "tsset")) {
       vars <- cmd$variables$all
@@ -68,14 +83,20 @@ convert_all_commands <- function(parsed_commands, dta_info = NULL) {
       tvar <- if (length(vars) > 1) vars[2] else NULL
       if (!is.null(pvar)) {
         state_dta_info$xtset_state <- list(panel_var = pvar, time_var = tvar)
+        xtset_seen <- TRUE
+      } else if ("clear" %in% names(cmd$options)) {
+        state_dta_info$xtset_state <- NULL
       }
     }
 
     # `use`/`sysuse`/`webuse` REPLACE the working dataset. The xtset binding
     # belongs to the previous dataset and must not bleed into the next scope.
-    if (cmd$command_type %in% c("use", "sysuse", "webuse")) {
+    if (cmd$command_type %in% c("use", "sysuse", "webuse") || data_flags$empties[i]) {
       state_dta_info$xtset_state <- NULL
     }
+    # The binding is part of the data: `restore` brings the preserved one back.
+    if (identical(cmd$command_type, "preserve")) xtset_kept <- state_dta_info$xtset_state
+    if (identical(cmd$command_type, "restore") && !.s2r_restore_not(cmd)) state_dta_info$xtset_state <- xtset_kept
 
     results[[i]] <- result
   }
@@ -84,6 +105,259 @@ convert_all_commands <- function(parsed_commands, dta_info = NULL) {
   results <- results[!vapply(results, is.null, logical(1))]
   results
 }
+
+# ------------------------------------------------------------------------------
+# Saved results: r(), e() and the last fitted model
+# ------------------------------------------------------------------------------
+
+# The r() values the R code saves, by command.
+.S2R_SAVES_R <- list(summarize = c("N", "mean", "sd", "Var", "min", "max", "sum"), count_cmd = "N")
+
+# What a command does to r() and e() in Stata. Each command named here was run
+# in Stata 19 after `regress` and `summarize`, and r() and e() were compared
+# before and after. `eststo`, `esttab`, `estout`, `estadd`, `fre`, `unique`,
+# `distinct`, `winsor2`, `whitetst`, `carryforward` and `regsave` were not run:
+# their source declares no estimation command; for r() only `eststo` is trusted.
+# A command that is not named counts as replacing both.
+.S2R_KEEPS_R <- c(
+  "about", "aorder", "args", "assert", "bsample", "capture", "char", "clonevar", "cls", "compress", "confirm",
+  "constraint", "contract", "copy", "creturn", "cross", "cumul", "cd", "decode", "dir", "display", "encode", "erase",
+  "ereturn", "error", "eststo", "exit", "expand", "expandcl", "export", "file", "fillin", "format", "generate",
+  "gettoken", "global", "gsort", "infile", "infix", "insheet", "list", "local", "ls", "macro", "mark", "markout",
+  "marksample", "mata", "mkdir", "more", "move", "noisily", "note", "notes", "odbc", "order", "outfile", "outsheet",
+  "pause", "post", "postclose", "postfile", "predict", "preserve", "program", "putdocx", "putexcel", "putpdf", "pwd",
+  "quietly", "range", "rename", "replace", "restore", "return", "rm", "save", "saveold", "scalar", "set", "sleep",
+  "sort", "sreturn", "stack", "svmat", "sysdir", "tabdisp", "tempfile", "tempname", "tempvar", "timer", "tokenize",
+  "translate", "translator", "type", "unab", "use", "version", "which"
+)
+# These replace r() but leave e(), and with it the fitted model.
+.S2R_KEEPS_E <- c(
+  .S2R_KEEPS_R, "ac", "adopath", "alpha", "append", "assertnested", "avplots", "bitest", "cc", "cci", "centile", "cf",
+  "checksum", "ci", "cii", "cluster", "cmdlog", "codebook", "coefplot", "collapse", "compare", "contrast", "corr2data",
+  "correlate", "corrgram", "count", "cs", "csi", "cusum", "datasignature", "describe", "destring", "dfuller", "distinct",
+  "dotplot", "drawnorm", "drop", "ds", "duplicates", "dydx", "egen", "esize", "estadd", "estat", "estout", "esttab",
+  "filefilter", "findfile", "frame", "frames", "fre", "fvset", "graph", "histogram", "hotelling", "icd10", "import",
+  "impute", "insobs", "inspect", "integ", "ipolate", "irf", "isid", "joinby", "kdensity", "keep", "ksmirnov", "ktau",
+  "kwallis", "label", "ladder", "levelsof", "lincom", "line", "log", "loneway", "lookfor", "lowess", "lrtest", "margins",
+  "marginsplot", "matrix", "median", "memory", "merge", "mkmat", "mkspline", "mvdecode", "mvencode", "mvtest", "nlcom",
+  "numlabel", "numlist", "oneway", "orthog", "outreg2", "pac", "pctile", "_pctile", "pnorm", "power", "pperron",
+  "prtest", "pwcompare", "pwcorr", "qnorm", "quantile", "query", "ranksum", "recast", "recode", "regsave", "reshape",
+  "rvfplot", "sample", "scatter", "sdtest", "sdtesti", "separate", "signrank", "signtest", "sktest", "snapshot",
+  "spearman", "split", "stem", "stset", "summarize", "svyset", "swilk", "symplot", "sysuse", "tab1", "tab2", "tabi",
+  "table", "tabstat", "tabulate", "test", "testnl", "testparm", "tostring", "tsappend", "tsfill", "tsfilter", "tsline",
+  "tsreport", "tsset", "tssmooth", "ttest", "ttesti", "twoway", "unique", "unzipfile", "varsoc", "vif", "webuse", "whitetst",
+  "winsor", "winsor2", "wntestq", "xi", "xtdescribe", "xtile", "xtset", "xtsum", "xttab", "zipfile", "carryforward"
+)
+
+# Shortest abbreviation Stata accepts (`unabcmd` in Stata 19; the last two
+# lines: names Stata also knows by a short form of its own).
+.S2R_ABBREV <- c(
+  assert = "as", capture = "cap", confirm = "conf", constraint = "cons", correlate = "cor", count = "cou",
+  creturn = "cret", decode = "dec", display = "di", encode = "en", ereturn = "eret", error = "err", exit = "e",
+  format = "form", generate = "g", global = "gl", infile = "inf", insheet = "insh", inspect = "ins", list = "l",
+  local = "loc", macro = "ma", matrix = "mat", move = "mov", noisily = "n", oneway = "on", outfile = "ou",
+  outsheet = "outs", program = "pr", query = "q", quietly = "qui", return = "ret", save = "sa", scalar = "sca",
+  set = "se", sort = "so", sreturn = "sret", summarize = "su", tabulate = "ta", tempfile = "tempfil",
+  tokenize = "token", translate = "trans", type = "ty", use = "u", version = "vers", which = "whic",
+  describe = "d", estimates = "est", graph = "gr", histogram = "hist", label = "la", rename = "ren", twoway = "tw"
+)
+# The same for estimation commands that can be abbreviated.
+.S2R_ABBREV_E <- c(regress = "reg", logit = "logi", probit = "prob", ologit = "olo", oprobit = "opr", mlogit = "mlog",
+                   tobit = "tob", cnreg = "cnr", proportion = "prop")
+
+#' The full name of a Stata command word
+#' @noRd
+.s2r_full_command <- function(w) {
+  if (w %in% .S2R_KEEPS_E || w %in% names(.S2R_ABBREV) || w %in% names(.S2R_ABBREV_E)) return(w)
+  all <- c(.S2R_ABBREV, .S2R_ABBREV_E)
+  hit <- startsWith(names(all), w) & startsWith(w, unname(all))
+  if (any(hit)) names(all)[hit][1L] else w
+}
+
+#' Does this text replace r() and e() in Stata?
+#'
+#' `txt` is one command, or a block whose lines are examined one by one. What is
+#' not known counts as replacing both.
+#' @param version The version the .do file has set, or NULL.
+#' @param programs What each program defined in the .do file replaces, by name.
+#' @return c(r = , e = ), both logical.
+#' @noRd
+.s2r_effect <- function(txt, version = NULL, programs = list()) {
+  none <- c(r = FALSE, e = FALSE); both <- c(r = TRUE, e = TRUE)
+  txt <- trimws(gsub('"[^"\n]*"', '""', paste(as.character(txt), collapse = "\n")))
+  if (!nzchar(txt) || grepl("^(\\*|//(?! TODO \\[STATA MACRO\\]))", txt, perl = TRUE)) return(none)
+  if (startsWith(txt, "//")) {   # a loop the macro expander took out; it says what was in it
+    return(c(r = grepl("saves results in r()", txt, fixed = TRUE), e = grepl("fits a model", txt, fixed = TRUE)))
+  }
+  if (grepl("^(program|mata)\\b", txt, ignore.case = TRUE)) return(none)   # defined, not run
+  if (grepl("[{}]", txt) && !grepl("^[^{\n]*\\$\\{", txt)) {
+    # the line that opens a block runs nothing itself; `if x command` on one line does
+    txt <- gsub("(?m)^[ \t}]*(?:(?:qui|quietly|cap|capture|noi|noisily)\\s+)*(foreach|forv[a-z]*|while|if|else)\\b[^\n{]*\\{", "{", txt, perl = TRUE)
+    body <- unlist(strsplit(gsub("[{}]", "\n", txt), "\n", fixed = TRUE))
+    body <- trimws(body)
+    body <- body[nzchar(body) & !grepl("^((qui|quietly|cap|capture|noi|noisily|q|n)\\s*)+$", body)]
+    out <- none
+    for (b in body) out <- out | .s2r_effect(b, version, programs)
+    return(out)
+  }
+  txt <- .s2r_strip_prefixes(txt)
+  v <- regmatches(txt, regexec("^vers[a-z]*\\s+([0-9.]+)\\s*(?:,[^:]*)?:\\s*(.+)$", txt, perl = TRUE))[[1]]
+  if (length(v) == 3L) return(.s2r_effect(v[3], v[2], programs))
+  if (grepl("^(if|else)\\b", txt)) {   # `if condition command`: where the command starts is not known
+    w <- vapply(regmatches(txt, gregexpr("[A-Za-z_][A-Za-z0-9_]*", txt))[[1]], .s2r_full_command, "")
+    own <- any(vapply(programs[intersect(w, names(programs))], `[[`, NA, "e"))
+    return(c(r = TRUE, e = own || any(w %in% .S2R_ESTIMATORS) || !any(w[-1L] %in% c(.S2R_KEEPS_E, names(programs)))))
+  }
+  own <- programs[[sub("^([A-Za-z_][A-Za-z0-9_]*).*$", "\\1", txt), exact = TRUE]]
+  if (!is.null(own)) return(own)
+  word <- .s2r_full_command(tolower(sub("^([A-Za-z_][A-Za-z0-9_]*).*$", "\\1", txt)))
+  rest <- trimws(sub("^[A-Za-z_][A-Za-z0-9_]*", "", txt))
+  has <- function(rx) grepl(rx, rest, perl = TRUE)
+  if (!word %in% c("eststo", "estimates") && grepl("^[^(\"]*:", rest) &&
+      word %in% c("frame", "xi")) return(both)
+  switch(word,
+    clear = if (has("^(all|\\*|matrix|results)")) both else none,
+    drop = , keep = c(r = !.s2r_old_drop(version), e = FALSE),
+    label = c(r = !has("^(var[a-z]*|da[a-z]*|de[a-z]*|val[a-z]*|drop|save|copy)\\b"), e = FALSE),
+    matrix = c(r = has("^(accum|vecaccum|glsaccum|opaccum)\\b"), e = FALSE),
+    graph = c(r = !has("^(export|ex[a-z]*|close|drop|rename|set|query)\\b"), e = FALSE),
+    frame = c(r = !has("^(create|change|put)\\b"), e = FALSE),
+    estimates = c(r = !has("^(sto[a-z]*|save|use|notes?|title|query)\\b"), e = has("^(use|res[a-z]*)\\b")),
+    eststo = if (has("^[^:]*:\\s*\\S")) both else none,
+    ereturn = c(r = has("^di"), e = has("^(clear|post|repost)\\b")),
+    margins = , nlcom = c(r = TRUE, e = has(",.*\\bpost\\b")),
+    c(r = !word %in% .S2R_KEEPS_R, e = !word %in% .S2R_KEEPS_E)
+  )
+}
+
+#' The name and the commands of a program defined in the .do file, or NULL
+#' @noRd
+.s2r_program <- function(raw) {
+  lines <- trimws(unlist(strsplit(as.character(raw), "\n", fixed = TRUE)))
+  rx <- "^(?:(?:cap[a-z]*|qui[a-z]*)\\s+)*pr[a-z]*\\s+(?:de[a-z]*\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s*(,.*)?$"
+  if (length(lines) < 2L || !grepl(rx, lines[1], perl = TRUE)) return(NULL)
+  list(name = sub(rx, "\\1", lines[1], perl = TRUE), rclass = grepl(",.*\\brcl", lines[1]),
+       body = lines[-1L][!grepl("^end\\s*$", lines[-1L])])
+}
+
+#' `drop` and `keep` leave r() alone below version 15.1 (help version, in Stata)
+#' @noRd
+.s2r_old_drop <- function(version) {
+  !is.null(version) && !is.na(v <- numeric_version(version, strict = FALSE)) && v < "15.1"
+}
+
+# Estimation commands. Only used where a word can be something else, such as a
+# variable: a command that is not known counts as an estimation command.
+.S2R_ESTIMATORS <- c(
+  names(.S2R_ABBREV_E), "reghdfe", "areg", "xtreg", "ivregress", "ivreg", "ivreg2", "xtivreg", "xtivreg2", "logistic",
+  "poisson", "nbreg", "mixed", "xtmixed", "melogit", "meprobit", "csdid", "var", "mmoulton", "anova", "manova", "heckman",
+  "heckprobit", "qreg", "rreg", "newey", "prais", "glm", "sureg", "reg3", "truncreg", "intreg", "clogit", "zip", "zinb",
+  "xtlogit", "xtprobit", "xtpoisson", "xtnbreg", "xtgls", "xtabond", "xtabond2", "gmm", "nl", "ml", "sem", "gsem",
+  "stcox", "streg", "arima", "arch", "teffects", "didregress", "xtdidregress", "bootstrap", "svy", "binscatter"
+)
+
+#' The saved values a command reads that the R code does not have
+#'
+#' @return The texts as in the .do file (`r(mean)`, `e(sample)`, `_b[x]`, or
+#'   "the fitted model"), with the reason in attribute `why`; empty when nothing
+#'   is missing.
+#' @noRd
+.s2r_missing_saved <- function(cmd, result, saved) {
+  code <- .s2r_code_only(result)
+  if (isTRUE(result$skip) || !nzchar(code)) return(character(0))
+  short <- function(x) paste0("`", .s2r_short(x, 60L), "`")
+  raw <- gsub('"[^"]*"', '""', paste(as.character(cmd$raw %||% ""), collapse = " "))
+  used <- unique(regmatches(raw, gregexpr("(?<![A-Za-z0-9_.])r\\(\\s*[A-Za-z_][A-Za-z0-9_]*\\s*\\)", raw, perl = TRUE))[[1]])
+  r_name <- gsub("^r\\(\\s*|\\s*\\)$", "", used)
+  in_code <- vapply(r_name, function(n) grepl(paste0("\\.r_", n, "\\b"), code, perl = TRUE), logical(1))
+  gone <- used[in_code & !r_name %in% saved$r$names]
+  if (length(gone) > 0L) {
+    return(structure(gone, why = if (is.null(saved$r$by)) "no command before this one saves it" else
+      paste0(short(saved$r$by), " ended the saved results before this command, and the report has no such value from it",
+             if (isTRUE(saved$r$drop)) " (from version 15.1 on, `drop` and `keep` replace r() in Stata)")))
+  }
+  bare <- gsub("\"[^\"\\n]*\"", '""', code, perl = TRUE)
+  e_rx <- "(?<![A-Za-z0-9_.])e\\(\\s*[A-Za-z_][A-Za-z0-9_]*\\s*\\)"
+  b_rx <- "(?<![A-Za-z0-9_.])_(b|se|coef)\\s*\\[[^\\]]*\\]"   # also inside a hypothesis text such as "_b[x] = 1"
+  if (grepl(e_rx, bare, perl = TRUE) || grepl(b_rx, code, perl = TRUE)) {
+    est <- unique(regmatches(raw, gregexpr(paste0(e_rx, "|", b_rx), raw, perl = TRUE))[[1]])
+    if (length(est) > 0L) return(structure(est, why = "the report does not save estimation results for use in a later command"))
+  }
+  if (isTRUE(saved$no_panel) && !cmd$command_type %in% c("xtset", "tsset") &&
+      grepl("(?<![A-Za-z0-9_.$])(panel_var|time_var)(?![A-Za-z0-9_.])", bare, perl = TRUE)) {
+    return(structure("the panel setting", why = "the data it was made for are no longer in use"))
+  }
+  if (saved$model$stata != saved$model$r && !grepl("(^|\n)\\s*model\\s*<-", code) &&
+      grepl("(?<![A-Za-z0-9_.$])model(?!\\s*=)(?![A-Za-z0-9_.])", bare, perl = TRUE)) {
+    return(structure("the fitted model", why = paste0("the last command that sets it in Stata, ", short(saved$model$by),
+                                                     ", did not set it in the R code")))
+  }
+  character(0)
+}
+
+#' Put a stop in place of code that would read an older or a foreign value
+#' @noRd
+.s2r_guard_saved <- function(cmd, result, saved) {
+  gone <- .s2r_missing_saved(cmd, result, saved)
+  behind <- identical(cmd$command_type, "eststo") && .s2r_effect(cmd$raw)[["e"]]   # `eststo name: command`
+  if (length(gone) == 0L && !behind) return(result)
+  if (length(gone) == 0L) gone <- structure("the fitted model", why = "the command after `eststo ...:` is not run")
+  msg <- paste0(paste(as.character(gone), collapse = ", "), " is not available: ", attr(gone, "why"))
+  result$r_code <- paste0("stop(", esc_r_string(msg), ", call. = FALSE)")
+  if (!behind) {
+    changes <- cmd$command_type %in% DATA_COMMANDS
+    result$directives <- list(list(key = "", text = .s2r_short(cmd$raw), status = "not_converted",
+                                   detail = paste0("this command is not run", if (changes)
+                                     ", so the commands after it work on data it has not changed", ": ", msg)))
+  }
+  result
+}
+
+#' What r() and the fitted model are after a command
+#' @noRd
+.s2r_update_saved <- function(cmd, result, saved, i) {
+  ct <- as.character(cmd$command_type %||% "")
+  raw <- paste(as.character(cmd$raw %||% ""), collapse = " ")
+  txt <- .s2r_short(.s2r_strip_prefixes(raw))
+  code <- .s2r_code_only(result)
+  effect <- .s2r_effect(cmd$raw, saved$version, saved$programs)
+  prog <- .s2r_program(cmd$raw)
+  if (!is.null(prog)) {
+    body <- .s2r_effect(c("{", prog$body, "}"), saved$version, saved$programs)
+    saved$programs[[prog$name]] <- c(r = prog$rclass || body[["r"]], e = body[["e"]])
+  }
+  set_version <- regmatches(txt, regexec("^vers[a-z]*\\s+([0-9.]+)\\s*$", txt))[[1]]
+  if (length(set_version) == 2L) saved$version <- set_version[2]
+  if (ct %in% names(.S2R_SAVES_R)) {
+    has <- if (length(cmd$by_vars) > 0L) character(0) else .S2R_SAVES_R[[ct]]
+    if (grepl(",.*\\bmeanonly\\b", txt)) has <- setdiff(has, c("sd", "Var"))
+    has <- has[vapply(has, function(n) grepl(paste0("(?m)^[^\"]*\\.r_", n, "\\s*<-"), code, perl = TRUE), logical(1))]
+    saved$r <- list(names = has, by = cmd$raw)
+  } else if (effect[["r"]]) {
+    saved$r <- list(names = character(0), by = cmd$raw, drop = ct %in% c("drop", "keep"))
+  }
+  # `stata` and `r` are the numbers of the commands that fitted the model Stata
+  # and the R code have now; they agree while the R code follows.
+  m <- saved$model
+  rx <- "^(eststo|est(?:i[a-z]*)?\\s+(?:sto[a-z]*|res[a-z]*))\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(,.*)?$"
+  name <- sub(rx, "\\2", txt, perl = TRUE)
+  named <- grepl(rx, txt, perl = TRUE)
+  if (grepl("(^|\n)\\s*model\\s*<-", code)) {
+    m$stata <- m$r <- i; m$by <- cmd$raw
+  } else if (named && grepl("^est(i[a-z]*)?\\s+res", txt)) {
+    m$stata <- m$stored[[name]] %||% -i; m$by <- cmd$raw
+  } else if (named && !name %in% "clear") {
+    m$stored[[name]] <- m$stata
+  } else if (effect[["e"]]) {
+    m$stata <- i; m$by <- cmd$raw
+  }
+  saved$model <- m
+  saved
+}
+
+#' `restore, not` gives up the preserved copy and leaves the data alone
+#' @noRd
+.s2r_restore_not <- function(cmd) "not" %in% tolower(names(cmd$options %||% list()))
 
 #' Convert a single Stata command to R code
 #'
@@ -178,6 +452,7 @@ convert_stata_to_r <- function(parsed_command, dta_info = NULL) {
     "count_cmd"      = convert_count_cmd,
     "contract"       = convert_contract,
     "expand"         = convert_expand,
+    "set obs"        = convert_set_obs,
     "xtset"          = convert_xtset,
     "tsset"          = convert_tsset,
 
@@ -621,6 +896,10 @@ convert_replace <- function(parsed, dta_info) {
 
 convert_drop <- function(parsed, dta_info) {
   vars <- parsed$variables$all
+  if (.s2r_empties_data(parsed)) {
+    return(list(r_code = "data <- data.frame()  # no variables and no observations are left",
+                packages = character(), analysis_type = "Drop", variables = parsed$variables))
+  }
 
   if (!is.null(parsed$if_qualifier)) {
     # drop if condition -> filter out rows
@@ -1097,6 +1376,8 @@ if (!is.null(merge_data)) {{
 }
 
 convert_append <- function(parsed, dta_info) {
+  state <- dta_info$data_state
+  starts <- isTRUE(state$cleared) || (isFALSE(state$has_data) && isFALSE(state$loaded))
   using_file <- parsed$using
   if (is.null(using_file)) using_file <- "append_data.dta"
   using_file <- gsub('"', '', using_file)
@@ -1116,13 +1397,15 @@ append_data <- tryCatch(
     NULL
   }}
 )
-if (!is.null(append_data)) {{
-  data <- bind_rows(data, append_data)
-}}
-')
+{add_rows}
+', add_rows = if (isTRUE(state$cleared)) {
+    "# The data were cleared before: the appended file becomes the data\ndata <- if (is.null(append_data)) data.frame() else append_data"
+  } else {
+    "if (!is.null(append_data)) {\n  data <- bind_rows(data, append_data)\n}"
+  })
 
   list(r_code = r_code, packages = c("dplyr", "haven"),
-       analysis_type = "Append", variables = parsed$variables)
+       analysis_type = "Append", variables = parsed$variables, no_data_ok = starts)
 }
 
 convert_collapse <- function(parsed, dta_info) {
@@ -1203,6 +1486,10 @@ convert_preserve <- function(parsed, dta_info) {
 }
 
 convert_restore <- function(parsed, dta_info) {
+  if (.s2r_restore_not(parsed)) {
+    return(list(r_code = "data_preserved <- NULL  # Stata: restore, not (the data stay as they are)",
+                packages = character(), analysis_type = "Restore"))
+  }
   list(r_code = "data <- data_preserved  # Stata: restore",
        packages = character(), analysis_type = "Restore")
 }
@@ -1243,16 +1530,99 @@ convert_xtile <- function(parsed, dta_info) {
 }
 
 convert_count_cmd <- function(parsed, dta_info) {
-  body <- remove_command_keyword(parsed$body, "count_cmd")
-  if_qual <- parsed$if_qualifier
+  # After `clear` or `drop _all` nothing is left to count.
+  empty <- isTRUE(dta_info$data_state$cleared)
+  rows <- .s2r_count_rows(parsed)
+  if (!empty && is.null(rows)) return(convert_unsupported(parsed, dta_info))   # a wrong count is worse than none
+  r_code <- paste0(".r_N <- ", if (empty) "0L" else rows, "  # Stata: r(N)\n", 'cat("Count:", .r_N, "\\n")')
+  list(r_code = r_code, packages = character(), analysis_type = "Count Observations", no_data_ok = empty)
+}
 
-  if (!is.null(if_qual)) {
-    r_if <- convert_if_qualifier(if_qual)
-    r_code <- glue::glue('cat("Count:", sum({r_if}, na.rm = TRUE), "\\n")')
-  } else {
-    r_code <- 'cat("Count:", nrow(data), "\\n")'
+#' The R expression for the number of rows `count` counts, or NULL when the
+#' condition or the range cannot be translated
+#' @noRd
+.s2r_count_rows <- function(parsed) {
+  rng <- trimws(as.character(parsed$in_qualifier %||% ""))
+  if_text <- trimws(as.character(parsed$if_qualifier %||% ""))
+  one <- "(?:^|\\s)in\\s+(-?[0-9]+|[fFlL])\\s*$"      # `in 5`: the parser only takes out `in 5/6`
+  if (!nzchar(rng)) {
+    where <- if (nzchar(if_text)) if_text else trimws(as.character(parsed$body %||% ""))
+    if (grepl(one, where, perl = TRUE)) {
+      rng <- sub(paste0("^.*?", one), "\\1", where, perl = TRUE)
+      if (nzchar(if_text)) if_text <- trimws(sub(one, "", if_text, perl = TRUE))
+    }
   }
-  list(r_code = r_code, packages = character(), analysis_type = "Count Observations")
+  cond <- NULL
+  if (nzchar(rng)) {
+    ends <- strsplit(gsub("\\s", "", tolower(rng)), "/", fixed = TRUE)[[1]]
+    if (length(ends) == 1L) ends <- c(ends, ends)
+    if (length(ends) != 2L || !all(grepl("^(-?[0-9]+|f|l)$", ends))) return(NULL)
+    row <- vapply(ends, function(x) {        # -3 is the third row from the end
+      if (x == "f") "1" else if (x %in% c("l", "-1")) "dplyr::n()" else
+        if (startsWith(x, "-")) paste0("(dplyr::n() - ", as.numeric(sub("-", "", x)) - 1, ")") else x
+    }, "")
+    num <- suppressWarnings(as.numeric(row))
+    if (any(num %in% 0) || (!anyNA(num) && num[1] > num[2])) return(NULL)   # an error in Stata
+    cond <- paste0("dplyr::row_number() >= ", row[1], ", dplyr::row_number() <= ", row[2])
+  }
+  if (nzchar(if_text)) {
+    r_if <- .s2r_missing_as_large(convert_if_qualifier(gsub("\\bmi\\(", "missing(", if_text, perl = TRUE)))
+    if (is.null(r_if)) return(NULL)
+    cond <- c(cond, r_if)
+  }
+  if (is.null(cond)) "nrow(data)" else paste0("nrow(dplyr::filter(data, ", paste(cond, collapse = ", "), "))")
+}
+
+#' Give an R condition Stata's treatment of missing values
+#'
+#' In Stata a missing value is larger than every number, two missing values are
+#' equal, and a condition is always true or false (a missing value counts as
+#' true). In R a comparison with NA is NA. Every comparison is written so that
+#' it gives TRUE or FALSE. Extended missing values (.a to .z) are not told apart.
+#' @return The condition as text, or NULL when it cannot be read.
+#' @noRd
+.s2r_missing_as_large <- function(cond) {
+  ex <- tryCatch(parse(text = cond, keep.source = FALSE), error = function(e) NULL)
+  if (length(ex) != 1L) return(NULL)
+  never_na <- function(e) is.numeric(e) || is.character(e) || is.logical(e) && !is.na(e)
+  is_na <- function(e) length(e) == 1L && is.atomic(e) && is.na(e)
+  paren <- function(e) call("(", e)
+  value <- function(e) {       # a comparison inside a value is 0 or 1
+    if (!is.call(e)) return(e)
+    if (is.symbol(e[[1]]) && as.character(e[[1]]) %in% c("<", "<=", ">", ">=", "==", "!=", "&", "|", "!")) return(truth(e))
+    for (k in seq_along(e)[-1L]) if (!identical(e[[k]], quote(expr = ))) e[[k]] <- value(e[[k]])
+    e
+  }
+  truth <- function(e) {
+    f <- if (is.call(e) && is.symbol(e[[1]])) as.character(e[[1]]) else ""
+    if (f == "(") return(call("(", truth(e[[2]])))
+    if (f %in% c("&", "|")) return(call(f, truth(e[[2]]), truth(e[[3]])))
+    if (f == "!") return(call("!", paren(truth(e[[2]]))))
+    if (f %in% c("is.na", "%in%")) return(e)
+    if (!f %in% c("<", "<=", ">", ">=", "==", "!=")) {
+      if (is.logical(e) && !is.na(e)) return(e)
+      return(paren(call("|", call("!=", value(e), 0), call("is.na", value(e)))))
+    }
+    a <- value(e[[2]]); b <- value(e[[3]])
+    a_na <- if (is_na(a)) TRUE else if (never_na(a)) FALSE else call("is.na", a)
+    b_na <- if (is_na(b)) TRUE else if (never_na(b)) FALSE else call("is.na", b)
+    both <- function(x, y) if (isFALSE(x) || isFALSE(y)) FALSE else if (isTRUE(x)) y else if (isTRUE(y)) x else call("&", x, y)
+    either <- function(x, y) if (isTRUE(x) || isTRUE(y)) TRUE else if (isFALSE(x)) y else if (isFALSE(y)) x else call("|", x, y)
+    not <- function(x) if (is.logical(x)) !x else call("!", x)
+    known <- if (is_na(a) || is_na(b)) FALSE else
+      Reduce(both, list(call(f, a, b), not(a_na), not(b_na)))      # both values are there
+    out <- switch(f,
+      "==" = either(known, both(a_na, b_na)),
+      "!=" = either(known, either(both(a_na, not(b_na)), both(not(a_na), b_na))),
+      ">"  = either(known, both(a_na, not(b_na))),
+      "<"  = either(known, both(not(a_na), b_na)),
+      ">=" = either(known, a_na),
+      "<=" = either(known, b_na))
+    if (is.call(out)) paren(out) else out
+  }
+  out <- truth(ex[[1]])
+  if (is.call(out) && identical(out[[1]], as.symbol("("))) out <- out[[2]]
+  paste(trimws(deparse(out, width.cutoff = 500L)), collapse = " ")
 }
 
 convert_contract <- function(parsed, dta_info) {
@@ -1305,6 +1675,137 @@ convert_expand <- function(parsed, dta_info) {
        variables = parsed$variables)
 }
 
+# Commands that put a dataset in memory (whether or not they are translated).
+.S2R_LOADERS <- c("use", "sysuse", "webuse", "import", "insheet", "infile", "infix", "input", "restore")
+
+# Other commands that put data or observations in memory.
+.S2R_FILLERS <- c("append", "set obs", "insobs", "drawnorm", "simulate", "odbc", "xmluse", "fdause", "svmat", "snapshot",
+                  "frame", "frames", "corr2data", "haver", "spshape2dta")
+
+# Commands that neither read nor change the data in memory. They may stand
+# between `clear` and the command that fills the memory again.
+.S2R_NOT_ON_DATA <- c("set seed", "tempfile", "tempvar", "tempname", "postfile", "program", "program define",
+                      "program drop", "scalar", "macro", "macro drop", "exit")
+
+# Commands that only read the data: empty data are still empty after them.
+.S2R_READ_ONLY <- c("count_cmd", "describe", "desc", "list", "assert", "confirm", "summarize", "tabulate", "codebook")
+
+#' Does this command empty the data in memory? (`clear`, `clear all`, `drop _all`, not `clear matrix`;
+#' `clear _all` is an error and clears nothing)
+#' @noRd
+.s2r_empties_data <- function(cmd) {
+  txt <- .s2r_strip_prefixes(paste(as.character(cmd$raw %||% ""), collapse = " "))
+  (identical(cmd$command_type, "clear") &&
+     !grepl("^clear\\s+(mata|matrix|results|programs|ado|rngstream|collect|_all)\\b", txt, perl = TRUE)) ||
+    (identical(cmd$command_type, "drop") && grepl("^drop\\s+(_all|\\*)\\s*$", txt, perl = TRUE))
+}
+
+#' Is this one of those, or a form of a command that leaves the data alone?
+#' (`label variable` and `matrix accum` do work on the data.)
+#' @noRd
+.s2r_not_on_data <- function(cmd) {
+  if (cmd$command_type %in% c(setdiff(.S2R_NO_RESULT_COMMANDS, c("preserve", "restore")), .S2R_NOT_ON_DATA)) return(TRUE)
+  txt <- .s2r_strip_prefixes(paste(as.character(cmd$raw %||% ""), collapse = " "))
+  grepl(paste0("^(est(imates)?\\s+(clear|drop|store|sto|restore|dir|table|replay|stats|save|use)\\b",
+               "|la(b|be|bel)?\\s+(de|def|defi|defin|define|drop|dir|list|save)\\b",
+               "|gr(a|ap|aph)?\\s+(drop|close|dir|set)\\b",
+               "|mat(r|ri|rix)?\\s+(?!(accum|vecaccum|glsaccum|opaccum|score)\\b))"), txt, perl = TRUE)
+}
+
+#' The R code for the number in `set obs #`, or NULL when it cannot be translated
+#' @noRd
+.s2r_set_obs_n <- function(cmd) {
+  n <- trimws(sub("^set\\s+obs\\b", "", trimws(as.character(cmd$body %||% "")), ignore.case = TRUE))
+  n <- sub("^`=\\s*(.*)'$", "\\1", n)
+  if (grepl("^[0-9]+$", n)) return(n)
+  if (grepl("\\b_N\\b", n, perl = TRUE) && grepl("^[-+*/() 0-9]+$", gsub("\\b_N\\b", "", n, perl = TRUE)) &&
+      !inherits(try(parse(text = gsub("_N", "N", n, fixed = TRUE)), silent = TRUE), "try-error")) {
+    return(gsub("\\b_N\\b", "NROW(data)", n, perl = TRUE))
+  }
+  NULL
+}
+
+#' What each command does to the data in memory, one logical vector per question
+#'
+#' @return list(fills = puts a dataset in memory in Stata, real = its R code does
+#'   so too, empties = clears the data, read_only = reads them and no more,
+#'   not_on_data = leaves the data alone).
+#' @noRd
+.s2r_data_flags <- function(commands, types) {
+  is_true <- function(f) vapply(commands, function(x) isTRUE(f(x)), logical(1))
+  list(fills = sub("[:,]+$", "", types) %in% c(.S2R_LOADERS, .S2R_FILLERS),
+       # `append` on empty memory loads its file (convert_append)
+       real = types %in% c(setdiff(.S2R_LOADERS, SKIP_COMMANDS), "append") |
+         is_true(function(x) identical(x$command_type, "set obs") && !is.null(.s2r_set_obs_n(x))),
+       empties = is_true(.s2r_empties_data),
+       read_only = types %in% .S2R_READ_ONLY,
+       not_on_data = is_true(function(x) !is.null(x$command_type) && .s2r_not_on_data(x)))
+}
+
+#' What the .do file has done to the data in memory before command `i`
+#'
+#' The R code does not carry out `clear`. That is harmless when the next command
+#' on the data replaces them anyway; otherwise the old rows stay in use.
+#' A loader without R code (`sysuse`, `import`, ...) replaces nothing in the
+#' report, so a `clear` before it still leaves the old rows in use.
+#' @return list(loaded = a command before `i` loaded or created data in Stata,
+#'   has_data = the R code has data from a command before `i` or from the user,
+#'   cleared = they were emptied since, and no command that could have put data
+#'   in memory again stands in between, clear_lost = command `i` is a `clear`
+#'   after which the R code still works on the old data).
+#' @noRd
+.s2r_data_state <- function(flags, i, given = FALSE) {
+  before <- seq_len(i - 1L)
+  fills <- which(flags$fills[before])
+  empties <- which(flags$empties[before])
+  lost <- FALSE
+  if (flags$empties[i] && (given || length(fills) > 0L)) {
+    after <- which(!flags$not_on_data)
+    after <- after[after > i]
+    lost <- length(after) > 0L && !flags$real[after[1L]]
+  }
+  list(loaded = length(fills) > 0L,
+       has_data = given || any(flags$real[before]),
+       cleared = length(empties) > 0L && all((flags$not_on_data | flags$empties | flags$read_only)[before[before > max(empties)]]),
+       clear_lost = lost)
+}
+
+#' Convert Stata `set obs #`
+#'
+#' Adds rows up to `#`. In the added rows every variable is missing ("" for
+#' text, as in a .dta file), and types, value labels and variable labels stay.
+#' Stata refuses a number below the current one; the R code stops there too.
+#' The number may also be an inline expression of `_N`, such as `=_N+1'.
+#' @noRd
+convert_set_obs <- function(parsed, dta_info) {
+  n_code <- .s2r_set_obs_n(parsed)
+  if (is.null(n_code)) return(convert_unsupported(parsed, dta_info))
+  state <- dta_info$data_state
+  start <- "data <- data.frame(row.names = seq_len(.n_obs))"
+  no_data <- if (isTRUE(state$loaded)) 'stop("set obs: no data are loaded")' else start
+  r_code <- if (isTRUE(state$cleared)) {
+    paste0(".n_obs <- ", gsub("NROW(data)", "0", n_code, fixed = TRUE), "  # the data were cleared before\n", start)
+  } else {
+    paste0(
+      ".n_obs <- ", n_code, "\n",
+      "if (!is.data.frame(data) || (ncol(data) == 0 && nrow(data) == 0)) {\n",
+      "  ", no_data, "\n",
+      "} else if (.n_obs < nrow(data)) {\n",
+      '  stop("set obs ", .n_obs, ": the data already have ", nrow(data), " observations; Stata does not reduce them")\n',
+      "} else if (.n_obs > nrow(data)) {\n",
+      "  .old <- data\n",
+      "  .added <- seq_len(.n_obs) > nrow(.old)\n",
+      "  data <- .old[ifelse(.added, NA_integer_, seq_len(.n_obs)), , drop = FALSE]\n",
+      "  rownames(data) <- NULL\n",
+      "  for (.v in seq_along(data)) {\n",
+      '    if (is.character(data[[.v]])) data[[.v]][.added] <- ""  # missing text in Stata\n',
+      "    attributes(data[[.v]]) <- attributes(.old[[.v]])        # keep the labels\n",
+      "  }\n",
+      "}")
+  }
+  list(r_code = r_code, packages = character(), analysis_type = "Set Observations", is_transformation = TRUE)
+}
+
 convert_duplicates <- function(parsed, dta_info) {
   body <- parsed$body
   if (grepl("drop", body, ignore.case = TRUE)) {
@@ -1319,7 +1820,11 @@ convert_duplicates <- function(parsed, dta_info) {
 
 convert_xtset <- function(parsed, dta_info) {
   vars <- parsed$variables$all
-  panel_var <- if (length(vars) > 0) vars[1] else "id"
+  if (length(vars) == 0) {
+    return(list(r_code = "# xtset without variables: it shows or clears the setting, no panel variable is named",
+                packages = character(), analysis_type = "Panel Setup"))
+  }
+  panel_var <- vars[1]
   time_var <- if (length(vars) > 1) vars[2] else "time"
 
   r_code <- glue::glue('
@@ -1903,9 +2408,13 @@ convert_display <- function(parsed, dta_info) {
   # than nuking the chunk. Multiple expressions are cat()'d on one line, space-
   # separated, matching Stata's concatenated display output.
   disp_lines <- vapply(seq_along(r_exprs), function(i) {
-    glue::glue(paste0(
+    # A saved result that is not there is an error with its own message, not "(?)".
+    form <- if (grepl("(?<![A-Za-z0-9_.])\\.r_", r_exprs[[i]], perl = TRUE)) {
+      '.disp{i} <- suppressWarnings(with(data, {re}))'
+    } else {
       '.disp{i} <- tryCatch(suppressWarnings(with(data, {re})), error = function(e) NULL)'
-    ), i = i, re = r_exprs[[i]])
+    }
+    glue::glue(form, i = i, re = r_exprs[[i]])
   }, character(1))
   parts <- paste0(
     'if (is.null(.disp', seq_along(r_exprs), ')) "(?)" else format(.disp',
@@ -1997,22 +2506,29 @@ convert_summarize <- function(parsed, dta_info) {
   # `gen rc_black = r(mean)` emitted a bare `r(mean)` that errored and — since it
   # is `data <- data %>% mutate(...)` — nulled the frame, cascading into every
   # later analysis (round-3 CSI PR computation). Stata sets r() from the LAST
-  # variable of the varlist, so key off vars[last]. Assign with <<- because knitr
-  # runs each chunk in its own frame but shares the global env; a plain <- would
-  # not survive to the chunk that reads r(mean). A wildcard (`sum tot*`) can't map
-  # to one column statically, so resolve at runtime and only compute stats when
-  # the column exists AND is numeric (otherwise leave `.r_*` as NA, no warnings).
+  # variable of the varlist, so key off vars[last]. All chunks run in one
+  # environment, so a plain <- reaches the chunk that reads r(mean); `<<-` put
+  # the values in the session, where the next report found them. A wildcard
+  # (`sum tot*`) or a bare `summarize` can't map to one column statically, so
+  # the last selected column is taken at runtime. Stats are computed only when
+  # the column exists AND is numeric (otherwise `.r_*` are NA, no warnings).
   # paste0 (NOT glue) so the `[[ ]]`/`{}` braces stay literal.
   last_var <- if (length(vars) > 0) vars[length(vars)] else NULL
-  saved <- if (is.null(last_var)) NULL else paste0(
-    "# Stata saved results r() from the summarize above (last variable: ", last_var, ")\n",
-    ".r_col <- tryCatch((", data_expr, ")[[\"", last_var, "\"]], error = function(e) NULL)\n",
+  many <- is.null(last_var) || grepl("[*?]|^_all$|-", last_var)
+  saved <- paste0(
+    "# Stata saved results r() from the summarize above (last variable",
+    if (many) "" else paste0(": ", last_var), ")\n",
+    ".r_col <- tryCatch(", if (many) {
+      paste0("rev(as.list(dplyr::select(", data_expr, ", ", sel_str, ")))[[1]]")
+    } else {
+      paste0("(", data_expr, ")[[\"", last_var, "\"]]")
+    }, ", error = function(e) NULL)\n",
     "if (is.numeric(.r_col)) {\n",
-    "  .r_N <<- sum(!is.na(.r_col)); .r_mean <<- mean(.r_col, na.rm = TRUE)\n",
-    "  .r_sd <<- stats::sd(.r_col, na.rm = TRUE); .r_Var <<- stats::var(.r_col, na.rm = TRUE)\n",
-    "  .r_min <<- suppressWarnings(min(.r_col, na.rm = TRUE))\n",
-    "  .r_max <<- suppressWarnings(max(.r_col, na.rm = TRUE)); .r_sum <<- sum(.r_col, na.rm = TRUE)\n",
-    "} else { .r_N <<- NA_real_; .r_mean <<- NA_real_; .r_sd <<- NA_real_; .r_Var <<- NA_real_; .r_min <<- NA_real_; .r_max <<- NA_real_; .r_sum <<- NA_real_ }"
+    "  .r_N <- sum(!is.na(.r_col)); .r_mean <- mean(.r_col, na.rm = TRUE)\n",
+    "  .r_sd <- stats::sd(.r_col, na.rm = TRUE); .r_Var <- stats::var(.r_col, na.rm = TRUE)\n",
+    "  .r_min <- suppressWarnings(min(.r_col, na.rm = TRUE))\n",
+    "  .r_max <- suppressWarnings(max(.r_col, na.rm = TRUE)); .r_sum <- sum(.r_col, na.rm = TRUE)\n",
+    "} else { .r_N <- NA_real_; .r_mean <- NA_real_; .r_sd <- NA_real_; .r_Var <- NA_real_; .r_min <- NA_real_; .r_max <- NA_real_; .r_sum <- NA_real_ }"
   )
 
   # The table is PRINTED explicitly: the chunk is wrapped in tryCatch({ ... }) and
@@ -2296,7 +2812,8 @@ convert_oneway <- function(parsed, dta_info) {
                                      packages = character(), analysis_type = "One-way ANOVA"))
   depvar <- vars[1]
   groupvar <- vars[2]
-  r_code <- glue::glue('model <- aov({depvar} ~ factor({groupvar}), data = data)\nsummary(model)')
+  r_code <- glue::glue('# not named `model`: in Stata `oneway` leaves the last fitted model in place
+.oneway <- aov({depvar} ~ factor({groupvar}), data = data)\nsummary(.oneway)')
   list(r_code = r_code, packages = character(),
        analysis_type = "One-way ANOVA", variables = parsed$variables)
 }

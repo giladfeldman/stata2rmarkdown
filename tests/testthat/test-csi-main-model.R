@@ -67,8 +67,8 @@ test_that("summarize with if-qualifier reads the filtered frame and captures r()
   # Reads the filtered frame, not the whole `data`.
   expect_match(r$r_code, "dplyr::filter\\(data, rateravg == 1\\)")
   # Emits the saved-result scalars used by a later r(mean) reference.
-  expect_match(r$r_code, "\\.r_mean <<- mean")
-  expect_match(r$r_code, "\\.r_N <<-")
+  expect_match(r$r_code, "\\.r_mean <- mean")
+  expect_match(r$r_code, "\\.r_N <-")
   expect_silent(parse(text = r$r_code))
 })
 

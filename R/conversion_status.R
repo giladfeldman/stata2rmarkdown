@@ -12,7 +12,9 @@
 # needs no list of "which converter honours what" that could go stale.
 
 # Commands that give no result and change no data. They are not directives and
-# are not entered in the ledger. `local`/`global` definitions are here because
+# are not entered in the ledger, except in the forms .s2r_silent_reason() names
+# (`set` with a setting not known to be harmless, `clear` with the old data
+# still in use, `version #: command`, `display` of a value, `local ++i`). `local`/`global` definitions are here because
 # their effect is in the commands they are expanded into; a macro reference
 # that was NOT expanded is reported on the command that still carries it.
 .S2R_NO_RESULT_COMMANDS <- c(
@@ -23,6 +25,55 @@
   "mkdir", "end", "display", "di", "local", "global", "preserve", "restore",
   "eststo", "cd"
 )
+
+# Settings of `set` that change limits, the screen or the layout of a table, or
+# whether a command stops, and never data or a result. Each was read in Stata's
+# manual entry "set" (stata.com/manuals/rset.pdf) or its help file; `memory`
+# and its short forms are from before Stata 12 and no longer documented. Every
+# other setting (`set type`, `set level`, `set emptycells`, ...) is reported.
+.S2R_HARMLESS_SETTINGS <- c(
+  "more", "matsize", "mat", "maxvar", "memory", "mem", "max_memory", "min_memory", "niceness",
+  "segmentsize", "processors", "linesize", "pagesize", "scrollbufsize", "logtype", "trace",
+  "tracedepth", "rmsg", "graphics", "scheme", "autotabgraphs", "printcolor", "copycolor",
+  "varabbrev", "cformat", "pformat", "sformat", "showbaselevels", "showemptycells", "showomitted",
+  "fvlabel", "fvwrap", "fvwrapon", "lstretch", "iterlog", "dots", "logmsg", "linegap",
+  "traceexpand", "tracesep", "traceindent", "tracenumber", "tracehilite",
+  "adosize", "max_preservemem", "maxdb", "maxbezierpath", "reventries", "searchdefault",
+  "fastscroll", "doublebuffer", "dockable", "floatwindows", "locksplitters", "pinnable",
+  "smoothfonts", "taskbargroups", "playsnd", "notifyuser", "revkeyboard", "varkeyboard", "doeditbackup"
+)
+
+#' Why a command that is normally left out of the ledger has to be in it
+#'
+#' @return A reason, or NULL when leaving the command out loses nothing.
+#' @noRd
+.s2r_silent_reason <- function(cmd, dta_info = NULL) {
+  ct <- as.character(cmd$command_type %||% "")
+  txt <- trimws(.s2r_strip_prefixes(paste(as.character(cmd$raw %||% ""), collapse = " ")))
+  if (ct == "set" && !tolower(sub("^set\\s*([A-Za-z_]*).*$", "\\1", txt, ignore.case = TRUE)) %in% .S2R_HARMLESS_SETTINGS) {
+    return("this setting is not carried out, and it may change the data or the results of later commands")
+  }
+  if (ct == "clear" && isTRUE(dta_info$data_state$clear_lost)) {
+    return("the data are not cleared: the R code of the commands after it still works on the data loaded before")
+  }
+  if (ct == "version" && grepl("^version\\b[^:]*:\\s*\\S", txt, perl = TRUE)) {
+    return("the command after `version ...:` is not run")
+  }
+  if (ct == "local" && grepl("^local\\s*(\\+\\+|--)|^local\\s+\\w+\\s*(\\+\\+|--)\\s*$", txt, perl = TRUE)) {
+    return("the macro is not counted up or down: later commands use its old value")
+  }
+  if (ct == "display") {
+    # What is left without quoted text, styles and positions is a value.
+    rest <- gsub('"[^"]*"', " ", txt)
+    rest <- sub("^(display|di)\\b", "", rest, perl = TRUE, ignore.case = TRUE)
+    rest <- gsub("\\b(as|in)\\s+\\w+|\\b_(col|column|skip|dup|char|s|c)\\s*\\([^)]*\\)|\\b_(newline|n|continue|c|request)\\b(\\s*\\([^)]*\\))?|%[-0-9.,a-z]+",
+                 " ", rest, perl = TRUE)
+    if (grepl("[A-Za-z0-9]", rest) || grepl("`[^\"']", txt, perl = TRUE)) {
+      return("the value shown by this command is not in the report")
+    }
+  }
+  NULL
+}
 
 # Options that change neither a number nor a table.
 .S2R_NO_RESULT_OPTIONS <- c("replace", "clear", "nolog", "noisily", "quietly")
@@ -62,7 +113,7 @@
        why = "max()/min(): Stata ignores missing arguments; the R code returns missing when any argument is missing"),
   list(rx = "\\bsum\\s*\\(", types = c("gen", "replace"),
        why = "sum() in generate/replace is a running sum in Stata; the R code computes one total for all rows"),
-  list(rx = "(<=|>=|<|>)\\s*\\.(?![0-9A-Za-z_])", types = NULL,
+  list(rx = "(<=|>=|<|>)\\s*\\.(?![0-9A-Za-z_])", types = NULL, not = "count_cmd",   # .s2r_missing_as_large()
        why = "ordered comparison with missing (.): Stata treats missing as larger than every number; the R comparison gives missing, so the condition selects no rows"),
   list(rx = "(==|!=|~=|<=|>=|<|>)\\s*\\.[a-z](?![0-9A-Za-z_.(])", types = NULL,
        why = "extended missing value (.a to .z): R has one missing value; the comparison is not translated"),
@@ -139,7 +190,7 @@
   txt <- gsub('"[^"]*"', '""', txt)            # text inside quotes is data, not code
   txt <- .s2r_strip_prefixes(txt)
   hit <- vapply(.S2R_INEXACT, function(r) {
-    (is.null(r$types) || ct %in% r$types) && grepl(r$rx, txt, perl = TRUE)
+    (is.null(r$types) || ct %in% r$types) && !ct %in% r$not && grepl(r$rx, txt, perl = TRUE)
   }, logical(1))
   vapply(.S2R_INEXACT[hit], function(r) r$why, character(1))
 }
@@ -222,9 +273,15 @@
                       "the command after `eststo ...:` is not run: the R code stores the model that was fitted before it")))
   }
   if (isTRUE(res$skip) || (ct %in% .S2R_NO_RESULT_COMMANDS && !nzchar(code))) {
-    if (ct %in% .S2R_NO_RESULT_COMMANDS) return(list())
-    return(list(entry("", raw, "not_converted",
-                      "the converter writes no R code for this command, so it has no effect in this report")))
+    if (ct %in% .S2R_NO_RESULT_COMMANDS) {
+      why <- .s2r_silent_reason(cmd, dta_info)
+      return(if (is.null(why)) list() else list(entry("", raw, "not_converted", why)))
+    }
+    why <- "the converter writes no R code for this command, so it has no effect in this report"
+    if (ct %in% .S2R_LOADERS && isTRUE(dta_info$data_state$has_data)) {
+      why <- paste0(why, ": the commands after it still work on the data loaded before")
+    }
+    return(list(entry("", raw, "not_converted", why)))
   }
   if (grepl("^Unsupported:", at)) {
     return(list(entry("", raw, "not_converted",
@@ -325,6 +382,13 @@
   out
 }
 
+#' Does the report run these commands (none of them a data file) in source order?
+#'
+#' `set obs` starts or extends a dataset, so what comes before and after it must
+#' not be swapped. Used by generate_rmd() and by the note below.
+#' @noRd
+.s2r_keeps_order <- function(types) any(types == "set obs")
+
 #' Enter a changed order of commands
 #'
 #' The report runs every data command that comes before the first `use` (all
@@ -338,9 +402,10 @@
   ord <- order(vapply(converted, function(x) as.integer(x$order %||% NA_integer_)[1L], integer(1)), na.last = TRUE)
   cv <- converted[ord]
   ct <- vapply(cv, function(x) paste(as.character(x$stata_command %||% ""), collapse = " "), character(1))
-  first_use <- which(ct %in% c("use", "sysuse", "webuse"))
+  skipped <- vapply(cv, function(x) isTRUE(x$skip), logical(1))   # a loader without R code starts nothing
+  first_use <- which(ct %in% c("use", "sysuse", "webuse") & !skipped)
   n_pre <- if (length(first_use) == 0L) length(cv) else first_use[1L] - 1L
-  if (n_pre < 2L) return(ledger)
+  if (n_pre < 2L || .s2r_keeps_order(ct[seq_len(n_pre)])) return(ledger)
   pre <- cv[seq_len(n_pre)]; pre_ct <- ct[seq_len(n_pre)]
   is_tr <- vapply(pre, function(x) isTRUE(x$is_transformation), logical(1))
   has_code <- vapply(pre, function(x) nzchar(.s2r_code_only(x)), logical(1))

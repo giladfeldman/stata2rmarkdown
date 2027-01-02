@@ -43,6 +43,7 @@ make_vars_str <- function(vars) {
 #'   `*total` -> ends_with("total")
 #'   `a*b`    -> matches("^a.*b$")   (interior wildcard)
 #'   `x?y`    -> matches("^x.y$")    (single-char `?`)
+#'   `_all`   -> everything()
 #'   `plain`  -> "plain"            (literal column name, quoted)
 #' Returns a single comma-separated string (no surrounding parens), e.g.
 #' `starts_with("tot"), "id"`. Used by drop/keep/summarize converters so the
@@ -56,6 +57,7 @@ varlist_to_select_str <- function(vars) {
   terms <- vapply(vars, function(v) {
     v <- trimws(v)
     if (!nzchar(v)) return(NA_character_)
+    if (v == "_all") return("everything()")
     has_glob <- grepl("[*?]", v)
     if (!has_glob) return(paste0('"', v, '"'))
     # Pure trailing `*`: prefix match -> starts_with()

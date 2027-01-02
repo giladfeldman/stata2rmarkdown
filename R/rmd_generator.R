@@ -158,6 +158,23 @@ knitr::knit_hooks$set(error = function(x, options) {
 # Initialize model storage (for eststo/esttab)
 models <- list()
 
+# What earlier commands leave for later ones: the saved results r(), the fitted
+# model and the preserved data. Reading one that no command of this report has
+# set stops with a message. It never falls back on an older value, or on one
+# that an earlier report left in the session.
+.s2r_env <- environment()
+.s2r_forget <- function(what) {
+  if (identical(what, "r")) what <- paste0(".r_", c("N", "mean", "sd", "Var", "min", "max", "sum"))
+  for (n in what) {
+    msg <- paste0(if (startsWith(n, ".r_")) paste0("r(", substring(n, 4), ")")
+                  else switch(n, model = "the fitted model", data_preserved = "the preserved data", "the panel setting"),
+                  " is not available: no command of this report that ran has set it")
+    eval(bquote(delayedAssign(.(n), stop(.(msg), call. = FALSE), assign.env = .s2r_env)))
+  }
+}
+.s2r_forget(c("model", "data_preserved", "panel_var", "time_var"))
+.s2r_forget("r")
+
 # Resolve a Stata-style .dta reference. Used by emitted
 # `data <- resolve_dta("path/to/foo.dta")` calls. A file that exists under the
 # path the .do file names is the data of the user and is read as it is. Only
@@ -275,9 +292,9 @@ dmy <- function(d, m, y) mdy(m, d, y)
 # in the setup chunk (always emitted) rather than the data section (only the
 # with-data branch) so `predict ..., resid` resolves in every generated report.
 .s2r_resid_full <- function(model, data, FUN = stats::residuals) {
-  r <- tryCatch(FUN(model), error = function(e) NULL)
+  force(model)     # without a fitted model this stops with its own message
+  r <- FUN(model)  # an error here is the error of the command, not a column of missing values
   n <- nrow(data)
-  if (is.null(r)) return(rep(NA_real_, n))
   if (!is.null(names(r)) && any(names(r) %in% rownames(data))) {
     return(as.numeric(r)[match(rownames(data), names(r))])
   }
@@ -424,10 +441,19 @@ if (!exists("data") || !is.data.frame(data)) {
   chunk_label <- function(kind, i, conv) {
     esc_r_string(sprintf("%s %d (%s)", kind, i, .s2r_short(conv$analysis_type, 80L)))
   }
-  no_data_branch <- function(label_lit) {
+  # When a command that saves something fails or is skipped, what an earlier
+  # command saved must not stand in for it.
+  forget_line <- function(conv) {
+    code <- .s2r_code_only(conv)
+    ct <- get_cmd_type(conv)
+    what <- if (ct %in% names(.S2R_SAVES_R)) "r" else if (ct == "preserve") "data_preserved" else
+      if (grepl("(^|\n)\\s*model\\s*<-", code)) "model" else if (isTRUE(conv$fits_model)) "model"
+    if (is.null(what)) "" else paste0('  .s2r_forget("', what, '")\n')
+  }
+  no_data_branch <- function(label_lit, forget = "") {
     paste0(
       'if (is.null(data) || (is.data.frame(data) && nrow(data) == 0)) {\n',
-      '  cat("> *(skipped -- no data loaded in this scope)*\\n")\n',
+      '  cat("> *(skipped -- no data loaded in this scope)*\\n")\n', forget,
       '  .s2r_knit$note(paste0(', label_lit, ', ": skipped, no data was loaded"))\n',
       '} else {\n'
     )
@@ -441,18 +467,21 @@ if (!exists("data") || !is.data.frame(data)) {
   # cascade of "object not found" / "undefined columns selected" errors that
   # the verifier counts as runtime errors.
   is_data_loader <- function(conv) {
-    identical(conv$analysis_type, "Data Loading") ||
+    isTRUE(conv$no_data_ok) ||   # starts from empty data, or needs none
+      identical(conv$analysis_type, "Data Loading") ||
       identical(conv$analysis_type, "Working Directory (cd)") ||
+      identical(conv$analysis_type, "Set Observations") ||   # can start a dataset; checks `data` itself
       identical(conv$analysis_type, "Store Estimates")
   }
 
   render_transform_chunk <- function(conv, i) {
     orig_comment <- render_orig(conv)
     label_lit <- chunk_label("Transformation", i, conv)
+    forget <- forget_line(conv)
     if (is_data_loader(conv)) {
       body <- conv$r_code
     } else {
-      body <- paste0(no_data_branch(label_lit), conv$r_code, '\n', '}')
+      body <- paste0(no_data_branch(label_lit, forget), conv$r_code, '\n', '}')
     }
     heading <- esc_markdown(as.character(conv$analysis_type))
     glue::glue('
@@ -465,7 +494,7 @@ tryCatch({{
 {body}
 }}, error = function(e) {{
   cat("**Transformation failed:**", conditionMessage(e), "\\n")
-  .s2r_knit$note(paste0({label_lit}, ": ", conditionMessage(e)))
+{forget}  .s2r_knit$note(paste0({label_lit}, ": ", conditionMessage(e)))
 }})
 ```
 ')
@@ -474,10 +503,11 @@ tryCatch({{
   render_analysis_chunk <- function(conv, i) {
     orig_comment <- render_orig(conv)
     label_lit <- chunk_label("Analysis", i, conv)
+    forget <- forget_line(conv)
     if (is_data_loader(conv)) {
       body <- conv$r_code
     } else {
-      body <- paste0(no_data_branch(label_lit), conv$r_code, '\n', '}')
+      body <- paste0(no_data_branch(label_lit, forget), conv$r_code, '\n', '}')
     }
     heading <- esc_markdown(as.character(conv$analysis_type))
     glue::glue('
@@ -491,11 +521,43 @@ tryCatch({{
 {body}
 }}, error = function(e) {{
   cat("**Analysis error:**", conditionMessage(e), "\\n")
-  .s2r_knit$note(paste0({label_lit}, ": ", conditionMessage(e)))
+{forget}  .s2r_knit$note(paste0({label_lit}, ": ", conditionMessage(e)))
 }})
 ```
 ')
   }
+
+  # Any items in the order of the .do file, numbered on from the two counters.
+  transform_counter <- 0L
+  analysis_counter <- 0L
+  render_in_order <- function(items) {
+    blocks <- lapply(items, function(conv) {
+      if (isTRUE(conv$is_transformation)) {
+        transform_counter <<- transform_counter + 1L
+        render_transform_chunk(conv, transform_counter)
+      } else if (is_meaningful_analysis(conv)) {
+        analysis_counter <<- analysis_counter + 1L
+        render_analysis_chunk(conv, analysis_counter)
+      } else {
+        ""
+      }
+    })
+    paste(blocks[nzchar(unlist(blocks))], collapse = "\n\n---\n\n")
+  }
+  in_order_section <- function(items) {
+    paste0("\n# Data and Analyses\n\nNo `use` command comes before these commands. They run in the order of the .do file.\n\n",
+           render_in_order(items), "\n\n---\n")
+  }
+  # When `set obs` starts the data, nothing was meant to be loaded before it.
+  fills <- intersect(vapply(converted_code, get_cmd_type, character(1)), c(.S2R_LOADERS, "set obs"))
+  if (identical(fills[1L], "set obs")) {
+    data_guard_chunk <- '
+```{r data-guard, echo=FALSE, results="asis"}
+if (!exists("data") || !is.data.frame(data)) data <- data.frame()
+```
+'
+  }
+  keeps_order <- function(items) .s2r_keeps_order(vapply(items, get_cmd_type, character(1)))
 
   # ---- Identify scope-starter commands (use / sysuse / webuse) ----
   # Each `use`/`sysuse`/`webuse` REPLACES the working dataset in Stata, so any
@@ -530,6 +592,13 @@ tryCatch({{
       converted_ord[seq.int(lo, hi)]
     })
 
+    # With `set obs` among them, the commands before the first starter keep their order.
+    ordered_pre <- list()
+    if (keeps_order(pre_items)) {
+      ordered_pre <- list(in_order_section(pre_items))
+      pre_items <- list()
+    }
+
     # ---- Pre-scope transformations (rare; e.g., locals before first `use`) ----
     transform_section <- ""
     pre_transforms <- pre_items[vapply(pre_items, function(x) isTRUE(x$is_transformation), logical(1))]
@@ -555,10 +624,9 @@ These transformations run before any data is loaded (e.g., setup, locals).
     pre_analyses <- pre_analyses[vapply(pre_analyses, is_meaningful_analysis, logical(1))]
 
     # ---- Build per-scope sections, with running global counters for chunk IDs ----
-    transform_counter <- length(pre_transforms)
-    analysis_counter <- 0L
+    transform_counter <- transform_counter + length(pre_transforms)
 
-    scope_sections <- list()
+    scope_sections <- ordered_pre
     if (length(pre_analyses) > 0) {
       pre_analysis_chunks <- lapply(pre_analyses, function(conv) {
         analysis_counter <<- analysis_counter + 1L
@@ -594,18 +662,7 @@ them here for completeness.
       scope_label <- sprintf("Scope %d: %s", k, esc_markdown(starter_filename))
 
       # Render every item in this scope in source order
-      item_blocks <- lapply(scope, function(conv) {
-        if (isTRUE(conv$is_transformation)) {
-          transform_counter <<- transform_counter + 1L
-          render_transform_chunk(conv, transform_counter)
-        } else if (is_meaningful_analysis(conv)) {
-          analysis_counter <<- analysis_counter + 1L
-          render_analysis_chunk(conv, analysis_counter)
-        } else {
-          ""
-        }
-      })
-      item_blocks <- item_blocks[nzchar(unlist(item_blocks))]
+      item_blocks <- render_in_order(scope)
 
       scope_sections[[length(scope_sections) + 1L]] <- glue::glue('
 # {scope_label}
@@ -613,7 +670,7 @@ them here for completeness.
 Each `use`/`sysuse` in Stata REPLACES the working dataset; the chunks below
 run against the dataset loaded by the starter command of this scope.
 
-{paste(item_blocks, collapse = "\\n\\n---\\n\\n")}
+{item_blocks}
 
 ---
 
@@ -625,6 +682,11 @@ run against the dataset loaded by the starter command of this scope.
 
     # Collect all analyses (for Unsupported summary below)
     analyses <- converted_ord[!vapply(converted_ord, function(x) isTRUE(x$is_transformation), logical(1))]
+  } else if (keeps_order(converted_code)) {
+    # ---- No data file, but `set obs`: one section in source order ----
+    transform_section <- ""
+    scope_section_text <- in_order_section(converted_code)
+    analyses <- converted_code[!vapply(converted_code, function(x) isTRUE(x$is_transformation), logical(1))]
   } else {
     # ---- Legacy single-scope layout: split transforms then analyses ----
     transform_mask <- vapply(converted_code, function(x) isTRUE(x$is_transformation), logical(1))

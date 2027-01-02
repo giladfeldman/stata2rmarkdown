@@ -472,7 +472,7 @@ DATA_COMMANDS <- c(
   "recode", "egen", "merge", "append",
   "collapse", "reshape", "xtset", "tsset",
   "svyset", "duplicates", "fillin",
-  "expand", "contract", "xfill",
+  "expand", "contract", "xfill", "set obs",
   "mvencode", "mvdecode", "split",
   "preserve", "restore",
   # Q2b: cd is now an emitted chunk (knit_exit guard) rather than a silent
@@ -510,6 +510,7 @@ COMMAND_PATTERNS <- c(
   "lab dir"          = "label dir",
   "lab"              = "label",
   "set more"        = "set more",
+  "set obs"         = "set obs",
   "set seed"        = "set seed",
   "set matsize"     = "set matsize",
   "set maxvar"      = "set maxvar",

@@ -1,3 +1,92 @@
+# stata2rmarkdown 0.3.1
+
+## Changes that alter a result
+
+* **`set obs #` now adds rows.** Earlier versions left the command out without
+  saying so: with `set obs 4` on two rows, a following `count` printed 2 and
+  the report was marked `complete`. **Convert files that use `set obs` again.**
+  In the added rows every variable is missing (empty text for text variables);
+  variable types, value labels and variable labels stay. A number below the
+  current number of rows is an error, as in Stata.
+* When `set obs` comes before the first `use`, or the file loads no data, the
+  commands before the first `use` run in the order of the .do file.
+
+* **`count` now sets `r(N)`.** With `summarize y`, `count`, `display r(N)` the
+  report showed the number from `summarize`. `count if` and `count in` now treat
+  a missing value as Stata does, as larger than any number, so `count if y > 5`
+  includes the rows where `y` is missing. 68 conditions and ranges were compared with
+  Stata 19 and give the same number. A `count` whose condition or range cannot
+  be translated is listed as not converted and leaves no `r(N)`. **Other
+  commands with `if` do not follow this rule yet; see "Known limits".**
+* **A later command no longer gets an older `r()`, `e()` or model without a
+  word, for the commands that were checked.** When the command that sets `r()`
+  in Stata has no such value in the R code (`tabulate`, `centile`, `ttest`, a
+  user-written command, ...), a later `r(...)` used to get the number of an
+  earlier `summarize`. That command now stops with a message and is listed as
+  not converted. The same holds for `e(...)`, `_b[...]` and `_se[...]`, and for
+  `predict`, `margins`, `test`, `lincom`, `coefplot` and `eststo` after a model
+  the R code did not fit (`heckman`, `estimates restore`, `eststo name: regress
+  ...`, `version 14: regress ...`, a model inside `quietly { }` or inside a loop
+  that could not be expanded): they used the model fitted before it. When the
+  command that stops changes the data, later commands work on data it has not
+  changed; the report says so.
+  Which commands replace `r()` and `e()` was found by running them in Stata 19
+  (for eleven user-written commands such as `esttab`, by reading their source).
+  A program defined in the .do file counts as what its commands do. Any other
+  command that is not on that list, such as a user-written one, counts as
+  replacing both, so a value that is still right in Stata can be reported.
+* `drop` and `keep` replace `r()` in Stata from version 15.1 on. After
+  `summarize y`, `drop if z > 5`, a later `r(mean)` is therefore reported,
+  unless the .do file sets an older `version`.
+* `xtreg` stops when the data for which `xtset` was given are no longer in use.
+  It used the old panel variable.
+* `predict, residuals` and the other residual forms stop with a message when
+  there is no fitted model. They gave a column of missing values.
+* **Nothing passes from one report into the next.** Converting two files in one
+  R session could put a mean of the first file into the report of the second.
+  Each report now runs in an environment of its own. Within a report, a command
+  that fails or is skipped leaves no older result behind.
+* `drop _all` and `drop *` empty the data; before, the R code failed and the old
+  rows stayed. `drop _all` followed by `set obs 100` now works.
+* `append` after `clear`, or before any data are loaded, loads the file.
+  `append` after `clear` used to add its rows to the old data.
+* `summarize` without variables, with `_all` or with a wildcard now saves the
+  results of the last variable, as Stata does.
+* `restore, not` leaves the data as they are; it used to bring the preserved
+  data back. `restore` also brings back the `xtset` setting of these data.
+* `oneway` no longer replaces the fitted model that a later `predict` uses.
+
+## Commands that were left out without a word are now reported
+
+These are listed as not converted, so a file that was `complete` can now end as
+`partial`. The R code written for them has not changed:
+
+* `set` with a setting that can change data or results (`set type`,
+  `set level`, `set emptycells`, ...) or that is not known. Settings that only
+  change the display or limits (`set more off`, `set matsize`) stay unlisted.
+* `clear` when the R code of later commands still works on the data loaded
+  before, for example because the next command that loads data has no R code.
+  This includes data given to the converter together with the .do file.
+* `sysuse`, `import` and other loaders without R code: the entry now says that
+  the following commands still work on the data loaded before.
+* `version #: command`, `display` of a value, and `local ++i` / `local --i`.
+
+## Known limits
+
+* **Missing values in `if`.** In Stata a missing value is larger than any
+  number: `keep if y > 5` keeps the rows where `y` is missing, and
+  `regress ... if y > 5` uses them. The R code for every command other than
+  `count` leaves these rows out, as earlier versions did, and
+  `generate d = y > 5` gives a missing value where Stata gives 1. When a
+  variable in a condition has missing values, write `& !missing(y)` in the .do
+  file if they should be left out, and check the number of rows if not.
+* A .do file without `set obs` and without a data file keeps the earlier
+  layout: every data command runs before every analysis. Where that changes
+  the order of the .do file, the report marks it as approximated.
+* `set obs` takes a whole number, or arithmetic with `_N` such as
+  `` `=_N+1' ``. Other forms (`set obs 1e4`, a number computed in another way)
+  get no R code and are reported as not converted.
+
 # stata2rmarkdown 0.3.0
 
 ## Corrected claims
